@@ -69,18 +69,35 @@ export const CommanderStatusView = () => {
 export const MarketPricesView = () => {
   const { market, commander, buyGood, sellGood, dockedPlanet } = useGame();
   const [selectedRow, setSelectedRow] = useState(0);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+
+  // Scroll to selected row when selectedRow changes
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      const rowElement = scrollRef.current.children[selectedRow] as HTMLElement;
+      if (rowElement) {
+        rowElement.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+      }
+    }
+  }, [selectedRow]);
 
   // Keyboard navigation for the market
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp') setSelectedRow(prev => Math.max(0, prev - 1));
-      if (e.key === 'ArrowDown') setSelectedRow(prev => Math.min(NO_OF_STOCK_ITEMS - 1, prev + 1));
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.max(0, prev - 1));
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.min(market.length - 1, prev + 1));
+      }
       if (e.key === 'ArrowRight') buyGood(selectedRow);
       if (e.key === 'ArrowLeft') sellGood(selectedRow);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedRow, buyGood, sellGood]);
+  }, [selectedRow, buyGood, sellGood, market.length]);
 
   const pName = name_planet(dockedPlanet);
 
@@ -97,7 +114,7 @@ export const MarketPricesView = () => {
         <span className="text-center">HOLD</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto">
         {market.map((item, idx) => (
           <div 
             key={item.name} 
@@ -107,8 +124,28 @@ export const MarketPricesView = () => {
           >
             <span className="truncate text-right">{item.name}</span>
             <span className="text-right">{(item.currentPrice / 10).toFixed(1)}</span>
-            <span className="text-right">{item.currentQuantity === 0 ? '-' : `${item.currentQuantity}${item.units}`}</span>
-            <span className="text-right">{commander.currentCargo[idx] === 0 ? '-' : `${commander.currentCargo[idx]}${item.units}`}</span>
+            <span 
+              className="text-right cursor-pointer hover:underline"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedRow(idx);
+                buyGood(idx);
+              }}
+              title="Click to Buy (Hold)"
+            >
+              {item.currentQuantity === 0 ? '-' : `${item.currentQuantity}${item.units}`}
+            </span>
+            <span 
+              className="text-right cursor-pointer hover:underline"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedRow(idx);
+                sellGood(idx);
+              }}
+              title="Click to Sell (Unhold)"
+            >
+              {commander.currentCargo[idx] === 0 ? '-' : `${commander.currentCargo[idx]}${item.units}`}
+            </span>
           </div>
         ))}
       </div>
