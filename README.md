@@ -9,10 +9,9 @@ The goal is to preserve the exact logic, procedural generation algorithms, and g
 Source code forked from fesh0r [newkind](https://github.com/fesh0r/newkind) as guidance for the port.
 
 ### 1.3 Demo Video
-<video controls width="100%">
-  <source src="screencapture/Elite%20-The%20New%20Kind-%20Web%20port.mp4" type="video/mp4">
-  Your browser does not support the video tag.
-</video>
+https://github.com/user-attachments/assets/36108153-a523-49c6-b69a-9a0428456ce9
+
+
 
 ### 1.2 Architectural Constraints
 *   **Platform:** Web Browser (HTML5).
