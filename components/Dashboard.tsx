@@ -1,0 +1,307 @@
+
+import React, { useRef, useEffect } from 'react';
+import { useGame } from '../context/GameContext';
+import { assetManager, AssetKeys } from '../utils/assets';
+import { ShipType, FLG_DEAD, Condition, Screen } from '../types';
+import { SvgDashboard } from './SvgDashboard';
+
+const ClassicDashboard = () => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { flightState, commander, universe, targetIndex, ecmActive, condition, currentScreen } = useGame();
+  
+  // Refs for animation loop
+  const flightStateRef = useRef(flightState);
+  const commanderRef = useRef(commander);
+  const targetIndexRef = useRef(targetIndex);
+  const ecmActiveRef = useRef(ecmActive);
+  const conditionRef = useRef(condition);
+  const currentScreenRef = useRef(currentScreen);
+  
+  useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
+  useEffect(() => { commanderRef.current = commander; }, [commander]);
+  useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
+  useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
+  useEffect(() => { conditionRef.current = condition; }, [condition]);
+  useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
+
+  const checkTargetLocked = (target: any) => {
+      if (!target) return false;
+      return Math.abs(target.location.x) < 256 && Math.abs(target.location.y) < 256 && target.location.z > 0;
+  };
+
+  const drawBarHorizontal = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, value: number, max: number, color: string, fromRight: boolean) => {
+      const barW = (value / max) * width;
+      ctx.fillStyle = '#333';
+      ctx.fillRect(x, y, width, height);
+      ctx.fillStyle = color;
+      if (fromRight) {
+          ctx.fillRect(x + width - barW, y, barW, height);
+      } else {
+          ctx.fillRect(x, y, barW, height);
+      }
+  };
+
+  const drawCenterBarHorizontal = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, value: number, max: number, color: string) => {
+      const halfW = width / 2;
+      const cx = x + halfW;
+      ctx.fillStyle = '#333';
+      ctx.fillRect(x, y, width, height);
+      const barW = (Math.abs(value) / max) * halfW;
+      ctx.fillStyle = color;
+      if (value > 0) ctx.fillRect(cx, y, barW, height);
+      else ctx.fillRect(cx - barW, y, barW, height);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(cx - 1, y - 1, 2, height + 2);
+  };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
+
+    let animId: number;
+
+    const render = () => {
+        animId = requestAnimationFrame(render);
+        
+        const fState = flightStateRef.current;
+        const cmdr = commanderRef.current;
+        const tIndex = targetIndexRef.current;
+        const ecm = ecmActiveRef.current;
+        const cond = conditionRef.current;
+        const univ = universe.current;
+
+        // Clear (Canvas is 512x160)
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        const cw = 512;
+        const ch = 160;
+
+        const lx = (6.3 / 100) * cw;
+        const ly = (4.5 / 100) * ch;
+        const ls = (12.5 / 100) * ch;
+        const lw = (12.1 / 100) * cw;
+        const lh = (6.3 / 100) * ch;
+
+        const rx = (81.6 / 100) * cw;
+        const ry = (4.5 / 100) * ch;
+        const rs = (12.5 / 100) * ch;
+        const rw = (12.1 / 100) * cw;
+        const rh = (6.3 / 100) * ch;
+
+        const sx = (49.6 / 100) * cw;
+        const sy = (50.9 / 100) * ch;
+        const srx = (26.8 / 100) * cw;
+        const sry = (27.7 / 100) * ch;
+
+        const cx = (75.6 / 100) * cw;
+        const cy = (21.4 / 100) * ch;
+        const cr = (4.9 / 100) * cw;
+        
+        // --- Draw Scanner Background ---
+        const scannerImg = assetManager.getImage(AssetKeys.SCANNER);
+        let drawnImage = false;
+
+        if (scannerImg) {
+            ctx.drawImage(scannerImg, 0, 0, scannerImg.width, scannerImg.height, 0, 0, 512, 160);
+            drawnImage = true;
+        }
+
+        if (!drawnImage) {
+            ctx.fillStyle = '#220000';
+            ctx.fillRect(0, 0, 512, 160);
+            
+            // Draw temporary oval if no image
+            ctx.beginPath();
+            ctx.ellipse(sx, sy, srx, sry, 0, 0, 2 * Math.PI);
+            ctx.strokeStyle = '#555';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(0, 20, 0, 0.8)';
+            ctx.fill();
+            
+            // Draw temporary compass if no image
+            ctx.beginPath();
+            ctx.arc(cx, cy, cr, 0, 2 * Math.PI);
+            ctx.strokeStyle = '#555';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(0, 20, 0, 0.8)';
+            ctx.fill();
+        }
+
+        // Scanner Center Dot
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(sx - 1, sy - 1, 3, 3);
+
+        // --- Draw Scanner Blips ---
+        univ.forEach((obj, idx) => {
+            if (obj.type <= 0 || (obj.flags & FLG_DEAD)) return;
+
+            let x = obj.location.x / 256;
+            let z = obj.location.z / 256;
+            let y = obj.location.y / 256;
+
+            if (Math.abs(x) > 60 || Math.abs(z) > 60) return;
+
+            const screenX = sx + x;
+            const screenZ = sy - (z / 4); 
+            const screenHeight = screenZ - (y / 2);
+
+            let color = '#fff';
+            if (obj.type === ShipType.CORIOLIS || obj.type === ShipType.DODEC) color = '#0f0';
+            else if (obj.type === ShipType.MISSILE) color = '#f00';
+            else if (obj.flags & 8) color = '#ff0'; 
+            
+            if (idx === tIndex) color = '#f0f';
+
+            ctx.beginPath();
+            ctx.moveTo(screenX, screenZ);
+            ctx.lineTo(screenX, screenHeight);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.fillStyle = color;
+            ctx.fillRect(screenX - 1, screenHeight - 1, 3, 2);
+        });
+
+        // --- Draw Compass ---
+        const station = univ.find(u => u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC);
+        const target = station || univ.find(u => u.type === ShipType.PLANET);
+        
+        if (target) {
+            const dist = Math.sqrt(target.location.x**2 + target.location.y**2 + target.location.z**2);
+            if (dist > 0) {
+                const dx = target.location.x / dist;
+                const dy = target.location.y / dist;
+                const dz = target.location.z / dist; 
+                
+                const dotX = cx + (dx * (cr * 0.8));
+                const dotY = cy - (dy * (cr * 0.8)); 
+                
+                const dotImg = dz >= 0 ? assetManager.getImage(AssetKeys.GREEN_DOT) : assetManager.getImage(AssetKeys.RED_DOT);
+                
+                if (dotImg) {
+                    ctx.drawImage(dotImg, dotX - 2, dotY - 2);
+                } else {
+                    ctx.fillStyle = dz >= 0 ? '#0f0' : '#f00';
+                    ctx.beginPath();
+                    ctx.arc(dotX, dotY, 2, 0, 2 * Math.PI);
+                    ctx.fill();
+                }
+            }
+        }
+        
+        // --- Draw Gauges ---
+        
+        // Left side
+        drawBarHorizontal(ctx, lx, ly + ls * 0, lw, lh, fState.frontShield, 255, '#0f0', true);
+        drawBarHorizontal(ctx, lx, ly + ls * 1, lw, lh, fState.aftShield, 255, '#0f0', true);
+        drawBarHorizontal(ctx, lx, (ly + ls * 2)+7, lw, lh, cmdr.fuel, 70, '#ff0', true);
+        drawBarHorizontal(ctx, lx, (ly + ls * 3)+7, lw, lh, fState.cabinTemp, 255, '#f00', true);
+        drawBarHorizontal(ctx, lx, (ly + ls * 4)+7, lw, lh, fState.laserTemp, 255, '#f00', true);
+        drawBarHorizontal(ctx, lx, (ly + ls * 5)+7, lw, lh, fState.altitude, 255, '#0ff', true);
+        
+        // Missiles
+        const missileY = (ly + ls * 6)+14;
+        const missileW = lw / 4;
+        for (let i = 0; i < 4; i++) {
+            if (i >= 4 - cmdr.missiles) {
+                const isActive = (i === 4 - cmdr.missiles);
+                let color = '#0f0';
+                if (isActive && tIndex !== null) {
+                    color = checkTargetLocked(univ[tIndex]) ? '#f00' : '#ff0';
+                }
+                ctx.fillStyle = color;
+                ctx.fillRect(lx + (i * missileW), missileY, missileW - 1, lh);
+            } else {
+                ctx.fillStyle = '#333';
+                ctx.fillRect(lx + (i * missileW), missileY, missileW - 1, lh);
+            }
+        }
+
+        // Right side
+        drawBarHorizontal(ctx, rx, ry + rs * 0, rw, rh, fState.speed, 40, '#ff0', false);
+        drawCenterBarHorizontal(ctx, rx, ry + rs * 1, rw, rh, fState.roll, 31, '#ff0');
+        drawCenterBarHorizontal(ctx, rx, ry + rs * 2, rw, rh, fState.climb, 8, '#ff0');
+        
+        // Energy banks
+        for (let i = 0; i < 4; i++) {
+            const bankValue = Math.max(0, Math.min(64, fState.energy - ((3 - i) * 64)));
+            drawBarHorizontal(ctx, rx, (ry + (rs+2) * (3 + i))+2, rw, rh, bankValue, 64, '#ff0', false);
+        }
+
+        // ECM Indicator (also illuminated while viewing Dashboard Guide so players can locate it)
+        if (ecm > 0 || currentScreenRef.current === Screen.DASHBOARD_DOCS) {
+            const ecmImg = assetManager.getImage(AssetKeys.ECM);
+            if (ecmImg) {
+                ctx.drawImage(ecmImg, 115, 140);
+            } else {
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 36px monospace';
+                ctx.fillText("E", 115, 155);
+            }
+        }
+
+        // Safe Zone / Condition Light
+        const lightX = 125;
+        const lightY = 30;
+        
+        let lightColor = '#000';
+        
+        switch(cond) {
+            case Condition.DOCKED: lightColor = '#fff'; break;
+            case Condition.GREEN: lightColor = '#0f0'; break;
+            case Condition.YELLOW: lightColor = '#ff0'; break;
+            case Condition.RED: lightColor = '#f00'; break;
+        }
+        
+        if (cond === Condition.RED || cond === Condition.YELLOW) {
+             if (Math.floor(Date.now() / 250) % 2 === 0) lightColor = '#300';
+        }
+
+        if (cond === Condition.DOCKED) {
+             const safeImg = assetManager.getImage(AssetKeys.SAFE);
+             if (safeImg) ctx.drawImage(safeImg, lightX, lightY);
+             else {
+                 ctx.fillStyle = '#fff';
+                 ctx.font = 'bold 36px monospace';
+                 ctx.fillText('S', lightX, lightY + 10);
+             }
+        } else {
+             ctx.beginPath();
+             ctx.arc(lightX + 10, lightY + 10, 8, 0, 2 * Math.PI);
+             ctx.fillStyle = lightColor;
+             ctx.fill();
+             ctx.strokeStyle = '#555';
+             ctx.lineWidth = 2;
+             ctx.stroke();
+             
+             ctx.fillStyle = '#fff';
+             ctx.fillRect(lightX + 6, lightY + 6, 2, 2);
+        }
+    };
+
+    render();
+    return () => cancelAnimationFrame(animId);
+  }, []);
+
+  return (
+    <div className="w-full h-full pointer-events-none">
+      <canvas 
+        ref={canvasRef} 
+        width={512} 
+        height={160} 
+        className="w-full h-full block pixelated"
+      />
+    </div>
+  );
+};
+
+export const Dashboard = () => {
+  const { settings } = useGame();
+  return settings.svgDashboard ? <SvgDashboard /> : <ClassicDashboard />;
+};
+

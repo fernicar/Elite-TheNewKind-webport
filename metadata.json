@@ -1,0 +1,5 @@
+{
+  "name": "Elite: The New Kind - Web Port",
+  "description": "A web-based port of the classic space trading game Elite: The New Kind, focusing on gameplay mechanics, procedural generation, and UI logic.",
+  "requestFramePermissions": []
+}

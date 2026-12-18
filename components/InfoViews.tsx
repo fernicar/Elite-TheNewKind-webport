@@ -1,0 +1,760 @@
+
+import React, { useState } from 'react';
+import { useGame } from '../context/GameContext';
+import { PlanetData, Unit, Equipment, LaserType } from '../types';
+import { describe_planet, describe_inhabitants, capitalise_name, name_planet, generate_planet_data, calc_distance } from '../utils/planet';
+import { NO_OF_STOCK_ITEMS, EQUIPMENT_LIST } from '../constants';
+import { assetManager, AssetKeys } from '../utils/assets';
+import {
+  CONTROL_ACTION_LIST,
+  ControlAction,
+  PROFILE_LABELS,
+  PROFILE_ORDER,
+  formatBinding,
+  normalizeKeyEvent,
+} from '../utils/controls';
+
+// --- Commander Status Screen ---
+export const CommanderStatusView = () => {
+  const { commander, dockedPlanet, hyperspacePlanet } = useGame();
+  
+  const getLaserName = (type: LaserType) => {
+      switch(type) {
+          case LaserType.PULSE: return "Pulse Laser";
+          case LaserType.BEAM: return "Beam Laser";
+          case LaserType.MILITARY: return "Military Laser";
+          case LaserType.MINING: return "Mining Laser";
+          default: return "";
+      }
+  };
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase overflow-y-auto text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700">COMMANDER {commander.name}</h2>
+      
+      <div className="grid grid-cols-[3fr_2fr] gap-x-[1px]">
+        <div className="text-right">Present System:</div><div className="text-white">{capitalise_name(name_planet(dockedPlanet))}</div>
+        <div className="text-right">Hyperspace Sys:</div><div className="text-white">{capitalise_name(name_planet(hyperspacePlanet))}</div>
+        <div className="text-right">Condition:</div><div className="text-green-300">Docked</div>
+        <div className="text-right">Fuel:</div><div className="text-yellow-400">{(commander.fuel / 10).toFixed(1)} LY</div>
+        <div className="text-right">Cash:</div><div className="text-yellow-400">{(commander.credits / 10).toFixed(1)} Cr</div>
+        <div className="text-right">Legal Status:</div><div className="text-white">{commander.legalStatus === 0 ? "Clean" : "Offender"}</div>
+        <div className="text-right">Rating:</div><div className="text-white">Harmless</div>
+      </div>
+      
+      <div className="mt-[1px]">
+        <h3 className="text-green-300 border-b border-green-900 text-center">EQUIPMENT:</h3>
+        <ul className="list-none flex flex-col gap-[1px] items-center">
+          {commander.missiles > 0 && <li>Missiles ({commander.missiles})</li>}
+          {commander.cargoCapacity > 20 && <li>Large Cargo Bay</li>}
+          {commander.equipment.includes(Equipment.ECM) && <li>E.C.M. System</li>}
+          {commander.equipment.includes(Equipment.FUEL_SCOOPS) && <li>Fuel Scoops</li>}
+          {commander.equipment.includes(Equipment.ESCAPE_POD) && <li>Escape Pod</li>}
+          {commander.equipment.includes(Equipment.ENERGY_BOMB) && <li>Energy Bomb</li>}
+          {commander.equipment.includes(Equipment.ENERGY_UNIT) && <li>Extra Energy Unit</li>}
+          {commander.equipment.includes(Equipment.DOCK_COMP) && <li>Docking Computers</li>}
+          {commander.equipment.includes(Equipment.GAL_DRIVE) && <li>Galactic Hyperdrive</li>}
+          
+          {commander.frontLaser !== LaserType.NONE && <li>Front {getLaserName(commander.frontLaser)}</li>}
+          {commander.rearLaser !== LaserType.NONE && <li>Rear {getLaserName(commander.rearLaser)}</li>}
+          {commander.leftLaser !== LaserType.NONE && <li>Left {getLaserName(commander.leftLaser)}</li>}
+          {commander.rightLaser !== LaserType.NONE && <li>Right {getLaserName(commander.rightLaser)}</li>}
+        </ul>
+      </div>
+    </div>
+  );
+};
+
+// --- Market Prices Screen ---
+export const MarketPricesView = () => {
+  const { market, commander, buyGood, sellGood, dockedPlanet } = useGame();
+  const [selectedRow, setSelectedRow] = useState(0);
+
+  // Keyboard navigation for the market
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowUp') setSelectedRow(prev => Math.max(0, prev - 1));
+      if (e.key === 'ArrowDown') setSelectedRow(prev => Math.min(NO_OF_STOCK_ITEMS - 1, prev + 1));
+      if (e.key === 'ArrowRight') buyGood(selectedRow);
+      if (e.key === 'ArrowLeft') sellGood(selectedRow);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedRow, buyGood, sellGood]);
+
+  const pName = name_planet(dockedPlanet);
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700">
+        {capitalise_name(pName)} MARKET
+      </h2>
+      
+      <div className="grid grid-cols-[3fr_1fr_1fr_1fr] gap-[1px] border-b border-green-900">
+        <span className="text-right">PRODUCT</span>
+        <span className="text-center">PRC</span>
+        <span className="text-center">SALE</span>
+        <span className="text-center">HOLD</span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {market.map((item, idx) => (
+          <div 
+            key={item.name} 
+            className={`grid grid-cols-[3fr_1fr_1fr_1fr] gap-[1px] cursor-pointer
+              ${idx === selectedRow ? 'bg-red-900 text-white' : 'hover:bg-green-900 hover:text-white'}`}
+            onClick={() => setSelectedRow(idx)}
+          >
+            <span className="truncate text-right">{item.name}</span>
+            <span className="text-right">{(item.currentPrice / 10).toFixed(1)}</span>
+            <span className="text-right">{item.currentQuantity === 0 ? '-' : `${item.currentQuantity}${item.units}`}</span>
+            <span className="text-right">{commander.currentCargo[idx] === 0 ? '-' : `${commander.currentCargo[idx]}${item.units}`}</span>
+          </div>
+        ))}
+      </div>
+      
+      <div className="border-t border-green-700 text-center text-yellow-400">
+        Cash: {(commander.credits / 10).toFixed(1)} Cr
+      </div>
+    </div>
+  );
+};
+
+// --- Planet Data Screen ---
+export const PlanetDataView = () => {
+  const { hyperspacePlanet, dockedPlanet } = useGame();
+  
+  const pData = generate_planet_data(hyperspacePlanet);
+  const pName = name_planet(hyperspacePlanet);
+  const dist = calc_distance(dockedPlanet, hyperspacePlanet);
+  
+  const economyText = [
+    "Rich Indust", "Average Indust", "Poor Indust", "Mainly Indust",
+    "Mainly Agricult", "Rich Agricult", "Average Agricult", "Poor Agricult"
+  ];
+  
+  const govtText = [
+    "Anarchy", "Feudal", "Multi-Government", "Dictatorship",
+    "Communist", "Confederacy", "Democracy", "Corporate State"
+  ];
+
+  const description = describe_planet(hyperspacePlanet);
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase text-[24px] leading-none overflow-y-auto">
+      <h2 className="text-center text-yellow-400 border-b border-green-700">
+        DATA ON {capitalise_name(pName)}
+      </h2>
+      
+      <div className="grid grid-cols-[2fr_3fr] gap-x-[1px]">
+        <div className="text-right">Distance:</div><div>{(dist / 10).toFixed(1)} LY</div>
+        <div className="text-right">Economy:</div><div>{economyText[pData.economy]}</div>
+        <div className="text-right">Government:</div><div>{govtText[pData.government]}</div>
+        <div className="text-right">Tech Level:</div><div>{pData.techlevel + 1}</div>
+        <div className="text-right">Population:</div><div>{(pData.population / 10).toFixed(1)} B {describe_inhabitants(hyperspacePlanet)}</div>
+        <div className="text-right">Gross Prod:</div><div>{pData.productivity} M CR</div>
+        <div className="text-right">Avg Radius:</div><div>{pData.radius} km</div>
+      </div>
+        
+      <div className="mt-[1px]">
+        <span className="normal-case text-justify text-white">
+            {description}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+// --- Inventory Screen ---
+export const InventoryView = () => {
+  const { commander, market } = useGame();
+  
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700">INVENTORY</h2>
+      
+      <div className="grid grid-cols-[1fr_1fr] gap-x-[1px]">
+        <div className="text-right">Fuel:</div><div>{(commander.fuel / 10).toFixed(1)} LY</div>
+        <div className="text-right">Cash:</div><div>{(commander.credits / 10).toFixed(1)} Cr</div>
+      </div>
+      
+      <div className="grid grid-cols-[1fr_1fr] gap-x-[1px] mt-[1px]">
+        {commander.currentCargo.map((qty, idx) => {
+          if (qty > 0) {
+            return (
+              <div key={idx} className="contents">
+                <div className="text-right">{market[idx].name}:</div>
+                <div>{qty} {market[idx].units}</div>
+              </div>
+            );
+          }
+          return null;
+        })}
+      </div>
+    </div>
+  );
+};
+
+// --- Equipment Ship Screen ---
+export const EquipShipView = () => {
+  const { commander, currentPlanetData, buyFuel, buyMissile, buyEquipmentItem, buyLaser } = useGame();
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [expandedLaser, setExpandedLaser] = useState<number | null>(null);
+
+  // Tech level check
+  const planetTech = currentPlanetData.techlevel + 1;
+  const availableItems = EQUIPMENT_LIST.filter(i => i.techLevel <= planetTech);
+
+  // Dynamic Fuel Price
+  const fuelCost = Math.floor((70 - commander.fuel) * 2); // 2 Cr per 0.1 LY? Approximate.
+  
+  const handleBuy = () => {
+      const item = availableItems[selectedIdx];
+      if (!item) return;
+
+      if (typeof item.id === 'string' && item.id.includes('LASER')) {
+          setExpandedLaser(selectedIdx === expandedLaser ? null : selectedIdx);
+          return;
+      }
+
+      if (item.id === Equipment.FUEL) {
+          buyFuel(fuelCost);
+      } else if (item.id === Equipment.MISSILE) {
+          buyMissile();
+      } else {
+          buyEquipmentItem(item.id as Equipment, item.price);
+      }
+  };
+
+  const handleBuyLaserMount = (mount: 'FRONT' | 'REAR' | 'LEFT' | 'RIGHT') => {
+      const item = availableItems[selectedIdx];
+      if (item.laserType) {
+          buyLaser(item.laserType, mount, item.price);
+          setExpandedLaser(null);
+      }
+  };
+
+  // Keyboard
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowUp') {
+          if (expandedLaser === null) setSelectedIdx(prev => Math.max(0, prev - 1));
+      }
+      if (e.key === 'ArrowDown') {
+          if (expandedLaser === null) setSelectedIdx(prev => Math.min(availableItems.length - 1, prev + 1));
+      }
+      if (e.key === 'Enter') handleBuy();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedIdx, expandedLaser, availableItems]);
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700">
+        EQUIP SHIP
+      </h2>
+      
+      <div className="flex-1 overflow-y-auto">
+        <div className="grid grid-cols-[2fr_1fr] gap-x-[1px]">
+        {availableItems.map((item, idx) => {
+            const isFuel = item.id === Equipment.FUEL;
+            const price = isFuel ? fuelCost : item.price;
+            const canAfford = commander.credits >= price;
+            const isSelected = idx === selectedIdx;
+            
+            // Check if already owned (simple check)
+            let owned = false;
+            if (item.id === Equipment.MISSILE) owned = commander.missiles >= 4;
+            else if (item.id === Equipment.FUEL) owned = commander.fuel >= 70;
+            else if (typeof item.id === 'number') owned = commander.equipment.includes(item.id);
+            
+            return (
+              <div key={idx} className="contents">
+                  <div 
+                    className={`text-right cursor-pointer truncate
+                      ${isSelected ? 'bg-red-900 text-white' : 'hover:bg-green-900'}
+                      ${owned ? 'text-gray-500' : ''}
+                      ${!canAfford && !owned ? 'text-red-400' : ''}
+                    `}
+                    onClick={() => { setSelectedIdx(idx); if (item.id === Equipment.FUEL || typeof item.id === 'number') handleBuy(); }}
+                  >
+                    {item.name}:
+                  </div>
+                  <div 
+                    className={`cursor-pointer
+                      ${isSelected ? 'bg-red-900 text-white' : 'hover:bg-green-900'}
+                      ${owned ? 'text-gray-500' : ''}
+                      ${!canAfford && !owned ? 'text-red-400' : ''}
+                    `}
+                    onClick={() => { setSelectedIdx(idx); if (item.id === Equipment.FUEL || typeof item.id === 'number') handleBuy(); }}
+                  >
+                    {(price / 10).toFixed(1)}
+                  </div>
+                  
+                  {/* Laser Mount Sub-menu */}
+                  {expandedLaser === idx && (
+                      <div className="col-span-2 flex flex-col items-center bg-black border-y border-green-700 my-[1px]">
+                          {['FRONT', 'REAR', 'LEFT', 'RIGHT'].map(mount => (
+                              <div 
+                                key={mount}
+                                className="cursor-pointer hover:bg-green-900 text-white w-full text-center"
+                                onClick={() => handleBuyLaserMount(mount as any)}
+                              >
+                                  {mount}
+                              </div>
+                          ))}
+                      </div>
+                  )}
+              </div>
+            );
+        })}
+        </div>
+      </div>
+      
+      <div className="border-t border-green-700 text-center text-yellow-400">
+        Cash: {(commander.credits / 10).toFixed(1)} Cr
+      </div>
+    </div>
+  );
+};
+
+// --- Options Screen (Game Settings) ---
+export const OptionsView = () => {
+  const { settings, updateSettings } = useGame();
+  const {
+    graphics,
+    antiAlias,
+    planetStyle,
+    planetDesc,
+    instantDock,
+    galacticHeatMap,
+    heatMapInfo,
+    showJumpHistory,
+    svgDashboard,
+    bgmVolume,
+  } = settings;
+  const [selectedRow, setSelectedRow] = useState(0);
+
+  const graphicsOpts = ["Solid", "Wireframe"];
+  const antiAliasOpts = ["Off", "On"];
+  const planetStyleOpts = ["Wireframe", "Green", "SNES", "Fractal"];
+  const planetDescOpts = ["BBC", "MSX"];
+  const instantDockOpts = ["Off", "On"];
+  const galacticHeatMapOpts = ["Off", "On"];
+  const heatMapInfoOpts = ["Safety", "Market", "Tech"];
+  const showJumpHistoryOpts = ["Off", "On"];
+  const svgDashboardOpts = ["Off", "On"];
+
+  const numSettings = 10;
+
+  const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
+  const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowUp') setSelectedRow(prev => Math.max(0, prev - 1));
+      if (e.key === 'ArrowDown') setSelectedRow(prev => Math.min(numSettings - 1, prev + 1));
+      
+      if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === '+' || e.key === '=') {
+          if (selectedRow === 0 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ graphics: (graphics + 1) % graphicsOpts.length });
+          if (selectedRow === 1 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length });
+          if (selectedRow === 2 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length });
+          if (selectedRow === 3 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length });
+          if (selectedRow === 4 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length });
+          if (selectedRow === 5 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ galacticHeatMap: !galacticHeatMap });
+          if (selectedRow === 6 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length });
+          if (selectedRow === 7 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showJumpHistory: !showJumpHistory });
+          if (selectedRow === 8 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ svgDashboard: !svgDashboard });
+          if (selectedRow === 9) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
+      }
+      if (e.key === 'ArrowLeft' || e.key === '-') {
+          if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
+          if (selectedRow === 1 && e.key === 'ArrowLeft') updateSettings({ antiAlias: (antiAlias - 1 + antiAliasOpts.length) % antiAliasOpts.length });
+          if (selectedRow === 2 && e.key === 'ArrowLeft') updateSettings({ planetStyle: (planetStyle - 1 + planetStyleOpts.length) % planetStyleOpts.length });
+          if (selectedRow === 3 && e.key === 'ArrowLeft') updateSettings({ planetDesc: (planetDesc - 1 + planetDescOpts.length) % planetDescOpts.length });
+          if (selectedRow === 4 && e.key === 'ArrowLeft') updateSettings({ instantDock: (instantDock - 1 + instantDockOpts.length) % instantDockOpts.length });
+          if (selectedRow === 5 && e.key === 'ArrowLeft') updateSettings({ galacticHeatMap: !galacticHeatMap });
+          if (selectedRow === 6 && e.key === 'ArrowLeft') updateSettings({ heatMapInfo: (heatMapInfo - 1 + heatMapInfoOpts.length) % heatMapInfoOpts.length });
+          if (selectedRow === 7 && e.key === 'ArrowLeft') updateSettings({ showJumpHistory: !showJumpHistory });
+          if (selectedRow === 8 && e.key === 'ArrowLeft') updateSettings({ svgDashboard: !svgDashboard });
+          if (selectedRow === 9) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    selectedRow,
+    graphics,
+    antiAlias,
+    planetStyle,
+    planetDesc,
+    instantDock,
+    galacticHeatMap,
+    heatMapInfo,
+    showJumpHistory,
+    svgDashboard,
+    bgmVolume,
+    updateSettings,
+    graphicsOpts.length,
+    antiAliasOpts.length,
+    planetStyleOpts.length,
+    planetDescOpts.length,
+    instantDockOpts.length,
+    heatMapInfoOpts.length,
+  ]);
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col items-center text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700 w-full shrink-0">
+        GAME SETTINGS
+      </h2>
+      
+      <div className="flex flex-col w-full px-2 flex-1 overflow-y-auto text-[22px] leading-none">
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 0 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(0); updateSettings({ graphics: (graphics + 1) % graphicsOpts.length }); }}>
+            <span>Graphics:</span>
+            <span>{graphicsOpts[graphics]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 1 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(1); updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length }); }}>
+            <span>Anti Alias:</span>
+            <span>{antiAliasOpts[antiAlias]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 2 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(2); updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length }); }}>
+            <span>Planet Style:</span>
+            <span>{planetStyleOpts[planetStyle]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 3 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(3); updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length }); }}>
+            <span>Planet Desc.:</span>
+            <span>{planetDescOpts[planetDesc]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 4 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(4); updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length }); }}>
+            <span>Instant Dock:</span>
+            <span>{instantDockOpts[instantDock]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 5 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(5); updateSettings({ galacticHeatMap: !galacticHeatMap }); }}>
+            <span>Galactic Heat Map:</span>
+            <span>{galacticHeatMapOpts[galacticHeatMap ? 1 : 0]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 6 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(6); updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length }); }}>
+            <span>Heat Map Info:</span>
+            <span>{heatMapInfoOpts[heatMapInfo]}</span>
+        </div>
+        
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 7 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(7); updateSettings({ showJumpHistory: !showJumpHistory }); }}>
+            <span>Jump History:</span>
+            <span>{showJumpHistoryOpts[showJumpHistory ? 1 : 0]}</span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 8 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(8); updateSettings({ svgDashboard: !svgDashboard }); }}>
+            <span>SVG Dashboard:</span>
+            <span>{svgDashboardOpts[svgDashboard ? 1 : 0]}</span>
+        </div>
+
+        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 9 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(9)}>
+            <span>BGM VOL:</span>
+            <span className="flex items-center gap-2 select-none">
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(9); increaseBgmVol(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Increase BGM volume"
+                >
+                    +
+                </button>
+                <span className="inline-block w-[3ch] text-center">{bgmVolume}</span>
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(9); decreaseBgmVol(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Decrease BGM volume"
+                >
+                    -
+                </button>
+            </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// --- Remap Keys Screen ---
+export const RemapKeysView = () => {
+  const { controls, activeBindings, setControlProfile, setControlBinding, resetControlProfile } = useGame();
+  const [selectedRow, setSelectedRow] = useState(0);
+  const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
+
+  const activeIndex = PROFILE_ORDER.indexOf(controls.activeProfile);
+
+  const cycleProfile = (dir: number) => {
+    const nextIdx = (activeIndex + dir + PROFILE_ORDER.length) % PROFILE_ORDER.length;
+    setListeningAction(null);
+    setControlProfile(PROFILE_ORDER[nextIdx]);
+  };
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (listeningAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          setListeningAction(null);
+          return;
+        }
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          setControlBinding(listeningAction, '');
+          setListeningAction(null);
+          return;
+        }
+        setControlBinding(listeningAction, normalizeKeyEvent(e));
+        setListeningAction(null);
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.max(0, prev - 1));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.min(CONTROL_ACTION_LIST.length - 1, prev + 1));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        cycleProfile(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        cycleProfile(1);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        setListeningAction(CONTROL_ACTION_LIST[selectedRow].action);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [listeningAction, selectedRow, activeIndex, setControlBinding, setControlProfile]);
+
+  const assignQuickBinding = (binding: string) => {
+    if (!listeningAction) return;
+    setControlBinding(listeningAction, binding);
+    setListeningAction(null);
+  };
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700 w-full shrink-0">
+        REMAP KEYS
+      </h2>
+
+      {/* Profile Selector Bar */}
+      <div className="shrink-0 w-full flex items-center justify-between px-2 py-[2px] border-b border-green-900 bg-black text-[20px]">
+        <div className="flex items-center gap-1">
+          <span className="text-green-400">PROFILE:</span>
+          <button
+            type="button"
+            onClick={() => cycleProfile(-1)}
+            className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+          >
+            &lt;
+          </button>
+          <span className="text-white font-bold min-w-[9ch] text-center">
+            {PROFILE_LABELS[controls.activeProfile]}
+          </span>
+          <button
+            type="button"
+            onClick={() => cycleProfile(1)}
+            className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+          >
+            &gt;
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => { setListeningAction(null); resetControlProfile(); }}
+          className="px-1 bg-zinc-900 border border-green-700 text-yellow-400 hover:bg-green-900 hover:text-white text-[18px]"
+        >
+          RESET
+        </button>
+      </div>
+
+      {/* Bindings List */}
+      <div className="flex-1 min-h-0 w-full overflow-y-auto px-3 py-[2px] text-[20px] leading-[22px]">
+        {CONTROL_ACTION_LIST.map(({ action, label }, idx) => {
+          const isListening = listeningAction === action;
+          const isSelected = selectedRow === idx;
+          return (
+            <div
+              key={action}
+              className={`flex justify-between items-center cursor-pointer px-1 ${
+                isListening
+                  ? 'bg-yellow-900 text-yellow-200'
+                  : isSelected
+                  ? 'bg-red-900 text-white'
+                  : 'hover:text-white'
+              }`}
+              onClick={() => {
+                setSelectedRow(idx);
+                setListeningAction(isListening ? null : action);
+              }}
+            >
+              <span>{label}:</span>
+              <span className={isListening ? 'animate-pulse font-bold text-yellow-300' : 'text-white'}>
+                {isListening ? 'PRESS KEY...' : formatBinding(activeBindings[action])}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Footer / Quick Mouse-Wheel Assign Bar */}
+      <div className="shrink-0 w-full border-t border-green-700 bg-black px-1 py-[2px] text-center text-[18px] leading-none">
+        {listeningAction ? (
+          <div className="flex items-center justify-center gap-1 flex-wrap">
+            <button type="button" onClick={() => assignQuickBinding('Mouse0')} className="px-1 border border-green-600 text-white hover:bg-green-800">LMB</button>
+            <button type="button" onClick={() => assignQuickBinding('Mouse2')} className="px-1 border border-green-600 text-white hover:bg-green-800">RMB</button>
+            <button type="button" onClick={() => assignQuickBinding('WheelUp')} className="px-1 border border-green-600 text-white hover:bg-green-800">WHL+</button>
+            <button type="button" onClick={() => assignQuickBinding('WheelDown')} className="px-1 border border-green-600 text-white hover:bg-green-800">WHL-</button>
+            <button type="button" onClick={() => assignQuickBinding('')} className="px-1 border border-yellow-600 text-yellow-400 hover:bg-yellow-900">CLR</button>
+            <button type="button" onClick={() => setListeningAction(null)} className="px-1 border border-red-600 text-red-400 hover:bg-red-900">ESC</button>
+          </div>
+        ) : (
+          <span className="text-green-500">CLICK ROW TO REMAP • &lt;/&gt; PROFILE</span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// --- Dashboard Documentation Screen ---
+interface DashboardDocItem {
+  code: string;
+  name: string;
+  badgeColor: string;
+  desc: string;
+}
+
+const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
+  {
+    title: 'LEFT GAUGES',
+    items: [
+      { code: 'FS', name: 'FRONT SHIELD', badgeColor: 'text-green-400', desc: 'Absorbs forward laser hits and collisions before energy banks drain.' },
+      { code: 'AS', name: 'AFT SHIELD', badgeColor: 'text-green-400', desc: 'Absorbs rear weapon fire when enemies attack from behind.' },
+      { code: 'FU', name: 'FUEL', badgeColor: 'text-yellow-400', desc: 'Hyperspace range (max 7.0 LY). Refuel at stations via Equip Ship.' },
+      { code: 'CT', name: 'CABIN TEMP', badgeColor: 'text-red-400', desc: 'Rises when approaching a Sun. Hitting max destroys your ship.' },
+      { code: 'LT', name: 'LASER TEMP', badgeColor: 'text-red-400', desc: 'Builds up while firing lasers and cools when idle. Overheat blocks fire.' },
+      { code: 'AL', name: 'ALTITUDE', badgeColor: 'text-cyan-400', desc: 'Height above a planet surface. Dropping to zero crashes your ship.' },
+      { code: 'MS', name: 'MISSILES (4)', badgeColor: 'text-green-400', desc: 'Bottom-left rack: green=armed, yellow=locking, red=locked, dark=empty.' },
+    ],
+  },
+  {
+    title: 'CENTER INSTRUMENTS',
+    items: [
+      { code: 'RADAR', name: '3D SCANNER', badgeColor: 'text-red-400', desc: 'Shows nearby objects around your center dot. Vertical stems show height above/below. Colors: green=station, white=ship/cargo, yellow=hostile, red=missile, magenta=locked target.' },
+      { code: 'COMP', name: 'COMPASS', badgeColor: 'text-cyan-400', desc: 'Blue circle top-right of scanner pointing to the Station (or Planet). Green dot=ahead, red dot=behind.' },
+      { code: 'S/COND', name: 'STATUS LIGHT', badgeColor: 'text-yellow-400', desc: 'Top-left of scanner. S=docked/safe, green=clear, flashing yellow=caution, flashing red=danger.' },
+      { code: 'E', name: 'E.C.M. ACTIVE', badgeColor: 'text-white', desc: 'Bottom-left of scanner. Flashes while jamming incoming missiles (drains energy).' },
+    ],
+  },
+  {
+    title: 'RIGHT GAUGES',
+    items: [
+      { code: 'SP', name: 'SPEED', badgeColor: 'text-yellow-400', desc: 'Current forward throttle from full stop to maximum cruise speed.' },
+      { code: 'RL', name: 'ROLL', badgeColor: 'text-yellow-400', desc: 'Center-zero bar showing current left or right roll rate.' },
+      { code: 'DC', name: 'DIVE / CLIMB', badgeColor: 'text-yellow-400', desc: 'Center-zero bar showing current pitch down or climb up rate.' },
+      { code: '1-4', name: 'ENERGY BANKS', badgeColor: 'text-yellow-400', desc: 'Four stacked power and hull reserves. Recharges shields; if all 4 empty, ship is destroyed.' },
+    ],
+  },
+];
+
+export const DashboardDocsView = () => {
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const el = scrollRef.current;
+      if (!el) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        el.scrollBy({ top: 36, behavior: 'auto' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        el.scrollBy({ top: -36, behavior: 'auto' });
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        el.scrollBy({ top: 140, behavior: 'auto' });
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        el.scrollBy({ top: -140, behavior: 'auto' });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  return (
+    <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
+      <h2 className="text-center text-yellow-400 border-b border-green-700 shrink-0">
+        DASHBOARD GUIDE
+      </h2>
+
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
+        {DASHBOARD_DOC_SECTIONS.map((section, sIdx) => (
+          <div key={section.title} className={sIdx > 0 ? 'border-t border-green-800' : ''}>
+            <div className="text-yellow-400 text-[22px] leading-none border-b border-green-900 bg-zinc-950">
+              {section.title}
+            </div>
+            {section.items.map((item) => (
+              <div key={item.code} className="border-b border-green-950">
+                <div className="flex items-baseline gap-1 text-[22px] leading-none">
+                  <span className={`${item.badgeColor} font-bold shrink-0`}>[{item.code}]</span>
+                  <span className="text-green-400 font-bold">{item.name}</span>
+                </div>
+                <div className="normal-case text-white text-[20px] leading-none">
+                  {item.desc}
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
+      <div className="border-t border-green-700 text-center text-yellow-400 text-[20px] leading-none shrink-0">
+        SCROLL OR UP/DOWN
+      </div>
+    </div>
+  );
+};
+
+// --- Mission Screen ---
+export const MissionView = () => {
+    const { missionText } = useGame();
+    // Use Agent Blake image if mission includes his intro? 
+    // Simplified: Show if text contains "Agent Blake"
+    const showBlake = missionText.includes("Agent Blake");
+
+    return (
+        <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col items-center text-[24px] leading-none">
+            <h2 className="text-center text-yellow-400 border-b border-green-700 w-full">
+                INCOMING MESSAGE
+            </h2>
+            
+            {showBlake && assetManager.getImage(AssetKeys.BLAKE) && (
+                <div className="border border-green-500 mt-[1px]">
+                    <img src={assetManager.getSrc(AssetKeys.BLAKE)} alt="Agent Blake" className="pixelated h-24" />
+                </div>
+            )}
+            
+            <div className="text-justify text-white whitespace-pre-line mt-[1px]">
+                {missionText}
+            </div>
+            
+            <div className="mt-auto text-yellow-400 animate-pulse">
+                Press Space to Continue
+            </div>
+        </div>
+    );
+};

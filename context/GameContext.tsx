@@ -1,0 +1,1816 @@
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode, useRef } from 'react';
+import {
+  Commander, GalaxySeed, Screen, View, PlanetData, StockItem, Unit, Equipment, LaserType,
+  FlightState, FlightMode, UniverseObject, Matrix3, ShipType, Star, FLG_DEAD, FLG_REMOVE,
+  FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, Condition, FLG_HOSTILE
+} from '../types';
+import { INITIAL_COMMANDER, INITIAL_SEED } from '../constants';
+import { generate_planet_data, find_planet, name_planet, calc_distance, waggle_galaxy, next_galaxy } from '../utils/planet';
+import { generate_stock_market } from '../utils/trade';
+import { rand255, randint } from '../utils/random';
+import { checkMissionBrief } from '../utils/missions';
+import {
+  update_universe, spawn_initial_universe, spawn_hyperspace_universe,
+  create_universe_object, is_docking_aligned, STATION_MATCH_ROLL, rotate_vec_3d
+} from '../utils/space';
+import { tactics, random_encounter, check_target, missile_tactics, scoop_item, explode_object } from '../utils/swat';
+import { auto_pilot_ship } from '../utils/pilot';
+import { soundManager, Snd } from '../utils/sound';
+import { SHIP_DATA } from '../data/shipData';
+import { create_init_matrix, set_init_matrix, unit_vector, tidy_matrix } from '../utils/vector';
+import { saveCommanderToDB, loadCommanderFromDB, GameSettings, loadSettingsFromStorage, saveSettingsToStorage } from '../utils/storage';
+import { ControlsConfig, ControlProfileId, ControlAction, ControlBindings, DEFAULT_PROFILES, loadControlsFromStorage, saveControlsToStorage } from '../utils/controls';
+import { create_new_stars, update_starfield, flip_stars, set_warp_stars } from '../utils/stars';
+
+export interface HeadAimState {
+  yaw: number;   // Radians (+ right, - left)
+  pitch: number; // Radians (+ up, - down)
+  locked: boolean;
+}
+
+export interface LaserFlashState {
+  activeUntil: number;
+  color: string;
+  screen: Screen;
+  jitterX: number;
+  jitterY: number;
+}
+
+interface GameState {
+  commander: Commander;
+  currentScreen: Screen;
+  previousScreen: Screen;
+  view: View;
+  dockedPlanet: GalaxySeed;
+  hyperspacePlanet: GalaxySeed;
+  currentPlanetData: PlanetData;
+  market: StockItem[];
+  message: string;
+  missionText: string;
+  flightState: FlightState;
+  flightStateRef: React.MutableRefObject<FlightState>;
+  flightMode: FlightMode;
+  universe: React.MutableRefObject<UniverseObject[]>;
+  stars: React.MutableRefObject<Star[]>;
+  skyRotMat: React.MutableRefObject<Matrix3>;
+  warpPulse: React.MutableRefObject<boolean>;
+  headAim: React.MutableRefObject<HeadAimState>;
+  laserFlash: React.MutableRefObject<LaserFlashState>;
+  heldControls: React.MutableRefObject<Set<ControlAction>>;
+  autoPilot: boolean;
+  introShipId: number;
+  targetIndex: number | null;
+  ecmActive: number;
+  condition: Condition;
+  chartResetCounter: number;
+  settings: GameSettings;
+  controls: ControlsConfig;
+  activeBindings: ControlBindings;
+  galacticHeatMap: boolean;
+  heatMapInfo: number;
+  showJumpHistory: boolean;
+}
+
+interface GameContextType extends GameState {
+  setScreen: (screen: Screen) => void;
+  setHyperspacePlanet: (planet: GalaxySeed) => void;
+  findPlanetByName: (name: string) => GalaxySeed | null;
+  updateSettings: (partial: Partial<GameSettings>) => void;
+  setControlProfile: (profile: ControlProfileId) => void;
+  setControlBinding: (action: ControlAction, binding: string) => void;
+  resetControlProfile: (profile?: ControlProfileId) => void;
+  setGalacticHeatMap: (value: boolean) => void;
+  setHeatMapInfo: (value: number) => void;
+  setShowJumpHistory: (value: boolean) => void;
+  buyGood: (itemIndex: number) => void;
+  sellGood: (itemIndex: number) => void;
+
+  buyFuel: (cost: number) => void;
+  buyMissile: () => void;
+  buyEquipmentItem: (id: Equipment, price: number) => void;
+  buyLaser: (laserType: LaserType, mount: 'FRONT' | 'REAR' | 'LEFT' | 'RIGHT', price: number) => void;
+
+  saveGame: () => void;
+  loadGame: () => void;
+  resetGame: () => void;
+
+  launch: () => void;
+  hyperspace: () => void;
+  galacticHyperspace: () => void;
+  jumpWarp: () => void;
+  acceptMission: () => void;
+  toggleAutoPilot: () => void;
+  toggleFlightMode: () => void;
+  stepIntroShip: (delta: 1 | -1) => void;
+  addHeadLook: (dx: number, dy: number) => void;
+  setPointerLocked: (locked: boolean) => void;
+
+  activateEnergyBomb: () => void;
+  launchEscapePod: () => void;
+
+  // Combat
+  fireMissile: () => void;
+  targetMissile: () => void;
+  unarmMissile: () => void;
+  activateECM: () => void;
+
+  // Flight Controls
+  increaseSpeed: () => void;
+  decreaseSpeed: () => void;
+  increaseRoll: () => void;
+  decreaseRoll: () => void;
+  increaseClimb: () => void;
+  decreaseClimb: () => void;
+  centerRoll: () => void;
+  centerClimb: () => void;
+  fireLaser: () => void;
+}
+
+const GameContext = createContext<GameContextType | undefined>(undefined);
+
+const INITIAL_FLIGHT_STATE: FlightState = {
+  speed: 0,
+  roll: 0,
+  climb: 0,
+  yaw: 0,
+  strafeX: 0,
+  strafeY: 0,
+  frontShield: 255,
+  aftShield: 255,
+  energy: 255,
+  altitude: 255,
+  cabinTemp: 30,
+  laserTemp: 0,
+};
+
+// Authentic min distances for ship parade from source/intro.c
+const MIN_DIST = [
+  0, 200, 800, 200, 200, 200, 300, 384, 200,
+  200, 200, 420, 900, 500, 800, 384, 384,
+  384, 384, 384, 200, 384, 384, 384, 0,
+  384, 0, 384, 384, 700, 384, 0, 0,
+  900,
+];
+
+const GAME_TICK = 50; // 20Hz authentic Elite physics tick
+const MAX_SPEED = 40;
+const MAX_ROLL = 31;
+const MAX_CLIMB = 8;
+const MAX_YAW = 7;
+
+const createIdentityMatrix = (): Matrix3 => [
+  { x: 1, y: 0, z: 0 },
+  { x: 0, y: 1, z: 0 },
+  { x: 0, y: 0, z: 1 },
+];
+
+export const GameProvider = ({ children }: { children: ReactNode }) => {
+  const getInitialCommander = () => JSON.parse(JSON.stringify(INITIAL_COMMANDER));
+
+  const initialDockedPlanet = find_planet(INITIAL_COMMANDER.shipX, INITIAL_COMMANDER.shipY, INITIAL_SEED);
+  const initialPlanetData = generate_planet_data(initialDockedPlanet);
+  const initialMarket = generate_stock_market(INITIAL_COMMANDER, initialPlanetData);
+
+  const [commander, setCommander] = useState<Commander>(getInitialCommander());
+  const [currentScreen, setCurrentScreen] = useState<Screen>(Screen.INTRO_ONE);
+  const [previousScreen, setPreviousScreen] = useState<Screen>(Screen.INTRO_ONE);
+  const [view, setView] = useState<View>(View.DOCKED);
+  const [dockedPlanet, setDockedPlanet] = useState<GalaxySeed>(initialDockedPlanet);
+  const [hyperspacePlanet, setHyperspacePlanet] = useState<GalaxySeed>(initialDockedPlanet);
+  const [currentPlanetData, setCurrentPlanetData] = useState<PlanetData>(initialPlanetData);
+  const [market, setMarket] = useState<StockItem[]>(initialMarket);
+  const [message, setMessage] = useState<string>('');
+  const [missionText, setMissionText] = useState<string>('');
+  const [pendingMissionId, setPendingMissionId] = useState<number>(0);
+  const [autoPilot, setAutoPilot] = useState<boolean>(false);
+  const [flightMode, setFlightMode] = useState<FlightMode>('BATTLE');
+  const [targetIndex, setTargetIndex] = useState<number | null>(null);
+  const [ecmActive, setEcmActive] = useState<number>(0);
+  const [condition, setCondition] = useState<Condition>(Condition.DOCKED);
+  const [chartResetCounter, setChartResetCounter] = useState<number>(0);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettingsFromStorage());
+  const [controls, setControls] = useState<ControlsConfig>(() => loadControlsFromStorage());
+
+  const updateSettings = useCallback((partial: Partial<GameSettings>) => {
+    setSettings(prev => {
+      const next = { ...prev, ...partial };
+      saveSettingsToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const setControlProfile = useCallback((profile: ControlProfileId) => {
+    setControls(prev => {
+      const next: ControlsConfig = { ...prev, activeProfile: profile };
+      saveControlsToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const setControlBinding = useCallback((action: ControlAction, binding: string) => {
+    setControls(prev => {
+      const pid = prev.activeProfile;
+      const next: ControlsConfig = {
+        ...prev,
+        profiles: {
+          ...prev.profiles,
+          [pid]: {
+            ...prev.profiles[pid],
+            [action]: binding,
+          },
+        },
+      };
+      saveControlsToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const resetControlProfile = useCallback((profile?: ControlProfileId) => {
+    setControls(prev => {
+      const pid = profile ?? prev.activeProfile;
+      const next: ControlsConfig = {
+        ...prev,
+        profiles: {
+          ...prev.profiles,
+          [pid]: { ...DEFAULT_PROFILES[pid] },
+        },
+      };
+      saveControlsToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const activeBindings = controls.profiles[controls.activeProfile];
+
+  const setGalacticHeatMap = useCallback((value: boolean) => updateSettings({ galacticHeatMap: value }), [updateSettings]);
+  const setHeatMapInfo = useCallback((value: number) => updateSettings({ heatMapInfo: value }), [updateSettings]);
+  const setShowJumpHistory = useCallback((value: boolean) => updateSettings({ showJumpHistory: value }), [updateSettings]);
+  const { galacticHeatMap, heatMapInfo, showJumpHistory, bgmVolume } = settings;
+
+  useEffect(() => {
+    soundManager.setBgmVolume(bgmVolume);
+  }, [bgmVolume]);
+
+  const [flightState, setFlightState] = useState<FlightState>(INITIAL_FLIGHT_STATE);
+  const [introShipId, setIntroShipId] = useState<number>(ShipType.COBRA3);
+
+  const introStateRef = useRef({
+    shipId: ShipType.MISSILE,
+    direction: -100,
+    shipBump: 1,
+    showTime: 0,
+    z: 4500,
+  });
+
+  const universeRef = useRef<UniverseObject[]>([]);
+  const starsRef = useRef<Star[]>(create_new_stars(false));
+  const skyRotMatRef = useRef<Matrix3>(createIdentityMatrix());
+  const warpPulseRef = useRef<boolean>(false);
+  const headAimRef = useRef<HeadAimState>({ yaw: 0, pitch: 0, locked: false });
+  const laserFlashRef = useRef<LaserFlashState>({
+    activeUntil: 0,
+    color: '#ff3333',
+    screen: Screen.FRONT_VIEW,
+    jitterX: 0,
+    jitterY: 0,
+  });
+  const heldControlsRef = useRef<Set<ControlAction>>(new Set());
+
+  // Mutable refs for smooth, non-restarting game loop
+  const commanderRef = useRef(commander);
+  const marketRef = useRef(market);
+  const flightStateRef = useRef(flightState);
+  const flightModeRef = useRef(flightMode);
+  const currentScreenRef = useRef(currentScreen);
+  const viewRef = useRef(view);
+  const autoPilotRef = useRef(autoPilot);
+  const targetIndexRef = useRef(targetIndex);
+  const ecmActiveRef = useRef(ecmActive);
+  const settingsRef = useRef(settings);
+  const controlsRef = useRef(controls);
+  const currentPlanetDataRef = useRef(currentPlanetData);
+  const lastLaserFireRef = useRef<number>(0);
+  const messageTimeoutRef = useRef<number>(0);
+
+  useEffect(() => { commanderRef.current = commander; }, [commander]);
+  useEffect(() => { marketRef.current = market; }, [market]);
+  useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
+  useEffect(() => { flightModeRef.current = flightMode; }, [flightMode]);
+  useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
+  useEffect(() => { viewRef.current = view; }, [view]);
+  useEffect(() => { autoPilotRef.current = autoPilot; }, [autoPilot]);
+  useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
+  useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  useEffect(() => { controlsRef.current = controls; }, [controls]);
+  useEffect(() => { currentPlanetDataRef.current = currentPlanetData; }, [currentPlanetData]);
+
+  const gameLoopRef = useRef<number>(0);
+  const lastTickRef = useRef<number>(0);
+  const mcountRef = useRef<number>(0);
+
+  const showTimedMessage = useCallback((msg: string, durationMs = 2600) => {
+    setMessage(msg);
+    if (messageTimeoutRef.current) window.clearTimeout(messageTimeoutRef.current);
+    if (msg) {
+      messageTimeoutRef.current = window.setTimeout(() => {
+        setMessage(curr => (curr === msg ? '' : curr));
+      }, durationMs);
+    }
+  }, []);
+
+  // Sound Init (capture phase so audio unlocks before UI handlers)
+  useEffect(() => {
+    const enableAudio = () => soundManager.enable();
+    window.addEventListener('pointerdown', enableAudio, { capture: true });
+    window.addEventListener('keydown', enableAudio, { capture: true });
+    window.addEventListener('touchstart', enableAudio, { capture: true });
+    window.addEventListener('click', enableAudio, { capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', enableAudio, { capture: true });
+      window.removeEventListener('keydown', enableAudio, { capture: true });
+      window.removeEventListener('touchstart', enableAudio, { capture: true });
+      window.removeEventListener('click', enableAudio, { capture: true });
+    };
+  }, []);
+
+  const updatePlanetData = useCallback((planet: GalaxySeed, cmdr: Commander) => {
+    const pData = generate_planet_data(planet);
+    setCurrentPlanetData(pData);
+    setMarket(generate_stock_market(cmdr, pData));
+  }, []);
+
+  const checkMissions = useCallback((cmdr: Commander, planet: GalaxySeed) => {
+    const mission = checkMissionBrief(cmdr, planet);
+    if (mission) {
+      setMissionText(mission.text);
+      setPendingMissionId(mission.missionId);
+      setScreen(Screen.MISSION);
+      return true;
+    }
+    return false;
+  }, []);
+
+  const startBreakPattern = useCallback((onComplete: () => void) => {
+    setCurrentScreen(Screen.BREAK_PATTERN);
+    setTimeout(onComplete, 1800);
+  }, []);
+
+  const dock = useCallback(() => {
+    soundManager.play(Snd.DOCK);
+    setAutoPilot(false);
+    soundManager.stopMusic();
+    heldControlsRef.current.clear();
+    headAimRef.current = { yaw: 0, pitch: 0, locked: false };
+    try {
+      if (document.pointerLockElement) document.exitPointerLock();
+    } catch {
+      // ignore pointer lock exit errors
+    }
+
+    startBreakPattern(() => {
+      setView(View.DOCKED);
+      setCurrentScreen(Screen.CMDR_STATUS);
+      setFlightState(INITIAL_FLIGHT_STATE);
+      flightStateRef.current = INITIAL_FLIGHT_STATE;
+      setFlightMode('BATTLE');
+      checkMissions(commanderRef.current, dockedPlanet);
+      setEcmActive(0);
+      setTargetIndex(null);
+      setCondition(Condition.DOCKED);
+    });
+  }, [dockedPlanet, checkMissions, startBreakPattern]);
+
+  const triggerGameOver = useCallback(() => {
+    setCurrentScreen(Screen.GAME_OVER);
+    setView(View.DOCKED);
+    soundManager.play(Snd.GAMEOVER);
+    soundManager.stopMusic();
+    heldControlsRef.current.clear();
+    headAimRef.current = { yaw: 0, pitch: 0, locked: false };
+    try {
+      if (document.pointerLockElement) document.exitPointerLock();
+    } catch {
+      // ignore
+    }
+
+    universeRef.current = [];
+    const rotmat = create_init_matrix();
+
+    // Dead Cobra + tumbling cargo debris in +Z forward view
+    const deadShip = create_universe_object(ShipType.COBRA3, 0, 0, 420, rotmat);
+    deadShip.flags |= FLG_DEAD | FLG_EXPLOSION;
+    deadShip.exp_delta = 18;
+    deadShip.exp_seed = randint();
+    deadShip.rotz = ((rand255() * 2) & 255) - 128;
+    deadShip.rotx = ((rand255() * 2) & 255) - 128;
+    universeRef.current.push(deadShip);
+
+    for (let i = 0; i < 6; i++) {
+      const type = rand255() & 1 ? ShipType.CARGO : ShipType.ALLOY;
+      const debris = create_universe_object(
+        type,
+        (rand255() & 127) - 64,
+        (rand255() & 127) - 64,
+        360 + (rand255() & 127),
+        rotmat
+      );
+      debris.rotz = ((rand255() * 2) & 255) - 128;
+      debris.rotx = ((rand255() * 2) & 255) - 128;
+      debris.velocity = (rand255() & 7) + 2;
+      universeRef.current.push(debris);
+    }
+  }, []);
+
+  const getActiveViewLaser = useCallback((screen: Screen, cmdr: Commander): LaserType => {
+    switch (screen) {
+      case Screen.FRONT_VIEW: return cmdr.frontLaser;
+      case Screen.REAR_VIEW: return cmdr.rearLaser;
+      case Screen.LEFT_VIEW: return cmdr.leftLaser;
+      case Screen.RIGHT_VIEW: return cmdr.rightLaser;
+      default: return LaserType.NONE;
+    }
+  }, []);
+
+  const fireLaser = useCallback(() => {
+    if (viewRef.current !== View.FLIGHT || autoPilotRef.current) return;
+    const screen = currentScreenRef.current;
+    if (
+      screen !== Screen.FRONT_VIEW &&
+      screen !== Screen.REAR_VIEW &&
+      screen !== Screen.LEFT_VIEW &&
+      screen !== Screen.RIGHT_VIEW
+    ) {
+      return;
+    }
+
+    const now = performance.now();
+    const laserType = getActiveViewLaser(screen, commanderRef.current);
+    if (laserType === LaserType.NONE) {
+      showTimedMessage('NO LASER FITTED', 1200);
+      return;
+    }
+
+    const cooldown = laserType === LaserType.BEAM || laserType === LaserType.MILITARY ? 120 : 210;
+    if (now - lastLaserFireRef.current < cooldown) return;
+    if (flightStateRef.current.laserTemp >= 242) {
+      showTimedMessage('LASER OVERHEATED', 1000);
+      return;
+    }
+
+    lastLaserFireRef.current = now;
+
+    const beamColor =
+      laserType === LaserType.MILITARY ? '#ff55ff' :
+      laserType === LaserType.BEAM ? '#44ffff' :
+      laserType === LaserType.MINING ? '#ffaa22' :
+      '#ff3333';
+
+    laserFlashRef.current = {
+      activeUntil: now + 115,
+      color: beamColor,
+      screen,
+      jitterX: (Math.random() - 0.5) * 4,
+      jitterY: (Math.random() - 0.5) * 4,
+    };
+
+    const nextTemp = Math.min(flightStateRef.current.laserTemp + 8, 255);
+    const nextEnergy = Math.max(flightStateRef.current.energy - 1, 0);
+    flightStateRef.current = { ...flightStateRef.current, laserTemp: nextTemp, energy: nextEnergy };
+    setFlightState(flightStateRef.current);
+
+    soundManager.play(Snd.PULSE);
+
+    const hitIndex = check_target(universeRef.current, laserType, screen);
+    if (hitIndex !== -1) {
+      const target = universeRef.current[hitIndex];
+      const damage =
+        laserType === LaserType.MILITARY ? 23 :
+        laserType === LaserType.BEAM ? 18 :
+        laserType === LaserType.MINING ? 28 :
+        15;
+
+      soundManager.play(Snd.HIT_ENEMY);
+
+      if (target.type !== ShipType.CORIOLIS && target.type !== ShipType.DODEC) {
+        target.energy -= damage;
+      }
+
+      if (target.energy <= 0) {
+        explode_object(hitIndex, universeRef.current);
+        setCommander(prev => ({ ...prev, score: prev.score + 1 }));
+      } else {
+        target.flags |= FLG_ANGRY;
+      }
+    }
+  }, [getActiveViewLaser, showTimedMessage]);
+
+  const unarmMissile = useCallback(() => {
+    setTargetIndex(null);
+    targetIndexRef.current = null;
+    showTimedMessage('MISSILE UNARMED', 1500);
+    soundManager.play(Snd.BOOP);
+  }, [showTimedMessage]);
+
+  const toggleFlightMode = useCallback(() => {
+    if (viewRef.current !== View.FLIGHT) return;
+    setFlightMode(prev => {
+      const next: FlightMode = prev === 'BATTLE' ? 'LANDING' : 'BATTLE';
+      flightModeRef.current = next;
+      headAimRef.current.yaw = 0;
+      headAimRef.current.pitch = 0;
+
+      if (next === 'LANDING') {
+        if (targetIndexRef.current !== null) {
+          setTargetIndex(null);
+          targetIndexRef.current = null;
+          soundManager.play(Snd.BOOP);
+          showTimedMessage('LANDING MODE - DISARMED', 1800);
+        } else {
+          soundManager.play(Snd.BEEP);
+          showTimedMessage('LANDING MODE', 1500);
+        }
+      } else {
+        soundManager.play(Snd.BEEP);
+        showTimedMessage('BATTLE MODE', 1500);
+      }
+      return next;
+    });
+  }, [showTimedMessage]);
+
+  const stepIntroShip = useCallback((delta: 1 | -1) => {
+    if (currentScreenRef.current !== Screen.INTRO_TWO) return;
+    const istate = introStateRef.current;
+    istate.shipBump = delta;
+    if (istate.direction < 0) {
+      istate.direction = -istate.direction; // Send current ship away quickly
+    }
+  }, []);
+
+  const addHeadLook = useCallback((dx: number, dy: number) => {
+    if (viewRef.current !== View.FLIGHT) return;
+    const sensitivity = flightModeRef.current === 'LANDING' ? 0.0032 : 0.0028;
+    const maxYaw = flightModeRef.current === 'LANDING' ? 1.05 : 0.62;
+    const maxPitch = flightModeRef.current === 'LANDING' ? 0.72 : 0.44;
+
+    headAimRef.current.yaw = Math.max(-maxYaw, Math.min(maxYaw, headAimRef.current.yaw + dx * sensitivity));
+    headAimRef.current.pitch = Math.max(-maxPitch, Math.min(maxPitch, headAimRef.current.pitch - dy * sensitivity));
+  }, []);
+
+  const setPointerLocked = useCallback((locked: boolean) => {
+    headAimRef.current.locked = locked;
+    if (!locked) {
+      headAimRef.current.yaw = 0;
+      headAimRef.current.pitch = 0;
+    }
+  }, []);
+
+  // --- Main Game Loop (20Hz Physics + 3D Intros & Flight) ---
+  useEffect(() => {
+    const updateGame = (time: number) => {
+      if (!lastTickRef.current) lastTickRef.current = time;
+      const delta = time - lastTickRef.current;
+
+      if (delta >= GAME_TICK) {
+        lastTickRef.current = time;
+
+        const screen = currentScreenRef.current;
+        const curView = viewRef.current;
+
+        // --- INTRO 1: Authentic rolling Cobra Mk III approaching from z = 4500 -> 384 ---
+        if (screen === Screen.INTRO_ONE) {
+          if (universeRef.current.length === 0 || universeRef.current[0].type !== ShipType.COBRA3) {
+            const rotmat = create_init_matrix();
+            const cobra = create_universe_object(ShipType.COBRA3, 0, 0, 4500, rotmat);
+            cobra.rotx = -127;
+            cobra.rotz = -127;
+            universeRef.current = [cobra];
+          }
+
+          const cobra = universeRef.current[0];
+          cobra.location.z = Math.max(384, cobra.location.z - 100);
+
+          const introFlight: FlightState = { ...INITIAL_FLIGHT_STATE, speed: 0, roll: 1, climb: 0 };
+          update_universe(universeRef.current, introFlight);
+          update_starfield(starsRef.current, { ...INITIAL_FLIGHT_STATE, speed: 4, roll: 1, climb: 0 }, screen, false);
+          rotate_vec_3d(skyRotMatRef.current[0], 1 / 256, 0, 0);
+          rotate_vec_3d(skyRotMatRef.current[1], 1 / 256, 0, 0);
+          rotate_vec_3d(skyRotMatRef.current[2], 1 / 256, 0, 0);
+          tidy_matrix(skyRotMatRef.current);
+        }
+
+        // --- INTRO 2: Authentic Ship Parade ("Press Fire or Space, Commander.") ---
+        else if (screen === Screen.INTRO_TWO) {
+          const istate = introStateRef.current;
+          istate.showTime++;
+
+          if (istate.showTime >= 140 && istate.direction < 0) {
+            istate.direction = -istate.direction;
+          }
+
+          let ship = universeRef.current[0];
+          if (!ship || ship.type !== istate.shipId) {
+            const rotmat = create_init_matrix();
+            ship = create_universe_object(istate.shipId, 0, 0, istate.z, rotmat);
+            ship.rotx = -127;
+            ship.rotz = -127;
+            universeRef.current = [ship];
+          }
+
+          ship.location.z += istate.direction;
+          const minZ = MIN_DIST[istate.shipId] || 384;
+          if (ship.location.z < minZ) ship.location.z = minZ;
+
+          if (ship.location.z > 4500) {
+            do {
+              istate.shipId += istate.shipBump;
+              if (istate.shipId > 33) istate.shipId = 1;
+              if (istate.shipId < 1) istate.shipId = 33;
+            } while ((MIN_DIST[istate.shipId] || 0) === 0);
+
+            istate.z = 4500;
+            istate.direction = -100;
+            istate.shipBump = 1;
+            istate.showTime = 0;
+            setIntroShipId(istate.shipId);
+
+            const rotmat = create_init_matrix();
+            const nextShip = create_universe_object(istate.shipId, 0, 0, 4500, rotmat);
+            nextShip.rotx = -127;
+            nextShip.rotz = -127;
+            universeRef.current = [nextShip];
+          }
+
+          update_universe(universeRef.current, { ...INITIAL_FLIGHT_STATE, speed: 0, roll: 0, climb: 0 });
+          update_starfield(starsRef.current, { ...INITIAL_FLIGHT_STATE, speed: 6, roll: 0, climb: 0 }, screen, false);
+        }
+
+        // --- FLIGHT LOOP / GAME OVER ---
+        else if (curView === View.FLIGHT || screen === Screen.GAME_OVER) {
+          const prevF = flightStateRef.current;
+          let { speed, roll, climb, frontShield, aftShield, energy, altitude, cabinTemp, laserTemp } = prevF;
+          let yaw = 0;
+          let strafeX = 0;
+          let strafeY = 0;
+
+          if (screen === Screen.GAME_OVER) {
+            const goFlight: FlightState = { ...INITIAL_FLIGHT_STATE, speed: 4, roll: 2, climb: 0 };
+            update_universe(universeRef.current, goFlight);
+            update_starfield(starsRef.current, goFlight, screen, false);
+            rotate_vec_3d(skyRotMatRef.current[0], 2 / 256, 0, 0);
+            rotate_vec_3d(skyRotMatRef.current[1], 2 / 256, 0, 0);
+            rotate_vec_3d(skyRotMatRef.current[2], 2 / 256, 0, 0);
+            tidy_matrix(skyRotMatRef.current);
+
+            universeRef.current.forEach(obj => {
+              if ((obj.flags & FLG_EXPLOSION) && !(obj.flags & FLG_REMOVE)) {
+                obj.exp_delta += 4;
+                if (obj.exp_delta > 251) obj.flags |= FLG_REMOVE;
+              }
+            });
+            universeRef.current = universeRef.current.filter(o => !(o.flags & FLG_REMOVE));
+
+            gameLoopRef.current = requestAnimationFrame(updateGame);
+            return;
+          }
+
+          // 0. Auto-Pilot vs Manual Flight Input
+          if (autoPilotRef.current) {
+            const dummyRot = create_init_matrix();
+            dummyRot[0] = { x: 1, y: 0, z: 0 };
+            dummyRot[1] = { x: 0, y: 1, z: 0 };
+            dummyRot[2] = { x: 0, y: 0, z: 1 };
+            const dummyShip = create_universe_object(ShipType.PLAYER, 0, 0, 0, dummyRot);
+            dummyShip.velocity = speed;
+            auto_pilot_ship(dummyShip, universeRef.current);
+
+            const maxAutoSpeed = 28;
+            speed = Math.min(dummyShip.velocity, maxAutoSpeed);
+            if (dummyShip.acceleration > 0) speed = Math.min(speed + 1, maxAutoSpeed);
+            if (dummyShip.acceleration < 0) speed = Math.max(speed - 1, 1);
+
+            if (dummyShip.rotx === 0) climb = 0;
+            else if (dummyShip.rotx < 0) climb = Math.min(climb + 1, MAX_CLIMB);
+            else if (dummyShip.rotx > 0) climb = Math.max(climb - 1, -MAX_CLIMB);
+
+            if (dummyShip.rotz === 127) roll = -STATION_MATCH_ROLL;
+            else if (dummyShip.rotz === 0) roll = 0;
+            else if (dummyShip.rotz > 0) roll = Math.min(roll + 1, MAX_ROLL);
+            else if (dummyShip.rotz < 0) roll = Math.max(roll - 1, -MAX_ROLL);
+
+            if (dummyShip.flags & FLG_REMOVE) {
+              dock();
+              gameLoopRef.current = requestAnimationFrame(updateGame);
+              return;
+            }
+          } else {
+            const held = heldControlsRef.current;
+            const mode = flightModeRef.current;
+            const profile = controlsRef.current.activeProfile;
+            const head = headAimRef.current;
+
+            // Continuous Throttle
+            if (held.has('throttleUp')) speed = Math.min(MAX_SPEED, speed + 1);
+            if (held.has('throttleDown')) speed = Math.max(0, speed - 1);
+
+            // Continuous Roll (Landing mode matches exact Coriolis/Dodec rotation speed!)
+            const wantRollLeft = held.has('rollLeft');
+            const wantRollRight = held.has('rollRight');
+            if (wantRollLeft && !wantRollRight) {
+              if (mode === 'LANDING') {
+                roll = STATION_MATCH_ROLL;
+              } else {
+                roll = Math.min(MAX_ROLL, roll + 3);
+              }
+            } else if (wantRollRight && !wantRollLeft) {
+              if (mode === 'LANDING') {
+                roll = -STATION_MATCH_ROLL;
+              } else {
+                roll = Math.max(-MAX_ROLL, roll - 3);
+              }
+            } else {
+              if (mode === 'LANDING' || profile !== 'CLASSIC') {
+                // Fast clean roll damping
+                if (Math.abs(roll) <= 3.5) roll = 0;
+                else roll -= Math.sign(roll) * 3.5;
+              } else if (roll !== 0) {
+                roll -= Math.sign(roll);
+              }
+            }
+
+            // Continuous Pitch & Battle-Mode Ship Alignment toward Head Reticle
+            const wantPitchUp = held.has('pitchUp');
+            const wantPitchDown = held.has('pitchDown');
+            if (wantPitchUp && !wantPitchDown) {
+              climb = Math.min(MAX_CLIMB, climb + 2);
+            } else if (wantPitchDown && !wantPitchUp) {
+              climb = Math.max(-MAX_CLIMB, climb - 2);
+            } else if (mode === 'BATTLE' && Math.abs(head.pitch) > 0.004) {
+              // Positive head.pitch = looking UP => ship pitches nose UP => positive climb (universe rotates down)
+              const desiredClimb = head.pitch * 256;
+              const clampedClimb = Math.max(-MAX_CLIMB, Math.min(MAX_CLIMB, desiredClimb));
+              climb = clampedClimb;
+              // Subtract the exact angle the ship rotated from head.pitch so gaze stays on target
+              head.pitch -= clampedClimb / 256;
+              if (Math.abs(head.pitch) < 0.004) head.pitch = 0;
+            } else {
+              if (mode === 'LANDING' || profile !== 'CLASSIC') {
+                if (Math.abs(climb) <= 2) climb = 0;
+                else climb -= Math.sign(climb) * 2;
+              } else if (climb !== 0) {
+                climb -= Math.sign(climb);
+              }
+            }
+
+            // Battle-Mode Yaw alignment toward Head Reticle (capped by MAX_YAW ship turn stat)
+            if (mode === 'BATTLE' && Math.abs(head.yaw) > 0.004) {
+              const desiredYaw = head.yaw * 256;
+              const clampedYaw = Math.max(-MAX_YAW, Math.min(MAX_YAW, desiredYaw));
+              yaw = clampedYaw;
+              head.yaw -= clampedYaw / 256;
+              if (Math.abs(head.yaw) < 0.004) head.yaw = 0;
+            }
+
+            // Strafe Thrusters (for STRAFE profile or any profile with strafe bindings)
+            const strafeMag = mode === 'LANDING' ? 6 : 11;
+            if (held.has('strafeLeft')) strafeX -= strafeMag;
+            if (held.has('strafeRight')) strafeX += strafeMag;
+            if (held.has('strafeUp')) strafeY += strafeMag;
+            if (held.has('strafeDown')) strafeY -= strafeMag;
+
+            // Continuous held laser fire
+            if (held.has('fireLaser')) {
+              fireLaser();
+              laserTemp = flightStateRef.current.laserTemp;
+              energy = flightStateRef.current.energy;
+            }
+          }
+
+          const stepFlight: FlightState = {
+            ...prevF,
+            speed,
+            roll,
+            climb,
+            yaw,
+            strafeX,
+            strafeY,
+            frontShield,
+            aftShield,
+            energy,
+            altitude,
+            cabinTemp,
+            laserTemp,
+          };
+
+          // 1. Update 3D Universe, Celestial Sky Orientation & Starfield
+          update_universe(universeRef.current, stepFlight);
+          update_starfield(starsRef.current, stepFlight, screen, false);
+          if (roll !== 0 || climb !== 0 || yaw !== 0) {
+            const skyAlpha = roll / 256;
+            const skyBeta = climb / 256;
+            const skyGamma = yaw / 256;
+            rotate_vec_3d(skyRotMatRef.current[0], skyAlpha, skyBeta, skyGamma);
+            rotate_vec_3d(skyRotMatRef.current[1], skyAlpha, skyBeta, skyGamma);
+            rotate_vec_3d(skyRotMatRef.current[2], skyAlpha, skyBeta, skyGamma);
+            tidy_matrix(skyRotMatRef.current);
+          }
+
+          // Spawn station automatically if approaching planet after hyperspace
+          const hasStation = universeRef.current.some(
+            u => (u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC) && !(u.flags & FLG_DEAD)
+          );
+          const planet = universeRef.current.find(u => u.type === ShipType.PLANET);
+          if (planet && !hasStation && planet.distance < 65792) {
+            const vec = unit_vector({
+              x: (randint() & 32767) - 16384,
+              y: (randint() & 32767) - 16384,
+              z: (randint() & 32767) + 1000,
+            });
+            const sx = planet.location.x - vec.x * 63000;
+            const sy = planet.location.y - vec.y * 63000;
+            const sz = planet.location.z - vec.z * 63000;
+            const smat: Matrix3 = [
+              { x: 1, y: 0, z: 0 },
+              { x: vec.x, y: vec.z, z: -vec.y },
+              { x: vec.x, y: vec.y, z: vec.z },
+            ];
+            tidy_matrix(smat);
+            const stType = currentPlanetDataRef.current.techlevel >= 10 ? ShipType.DODEC : ShipType.CORIOLIS;
+            const st = create_universe_object(stType, sx, sy, sz, smat);
+            st.rotz = -127;
+            universeRef.current.push(st);
+          }
+
+          // Update Altitude from Planet
+          altitude = 255;
+          if (planet) {
+            const px = Math.abs(planet.location.x);
+            const py = Math.abs(planet.location.y);
+            const pz = Math.abs(planet.location.z);
+            if (px < 65535 && py < 65535 && pz < 65535) {
+              const dSq = (px / 256) ** 2 + (py / 256) ** 2 + (pz / 256) ** 2;
+              if (dSq < 65535) {
+                const altVal = dSq - 9472;
+                if (altVal < 1) {
+                  altitude = 0;
+                  triggerGameOver();
+                  gameLoopRef.current = requestAnimationFrame(updateGame);
+                  return;
+                }
+                altitude = Math.min(255, Math.floor(Math.sqrt(altVal)));
+              }
+            }
+          }
+
+          // Update Cabin Temp from Sun (active whenever approaching the system's Sun)
+          cabinTemp = 30;
+          const sun = universeRef.current.find(u => u.type === ShipType.SUN);
+          if (sun) {
+            const sx = Math.abs(sun.location.x);
+            const sy = Math.abs(sun.location.y);
+            const sz = Math.abs(sun.location.z);
+            if (sx < 65535 && sy < 65535 && sz < 65535) {
+              const d = ((sx / 256) ** 2 + (sy / 256) ** 2 + (sz / 256) ** 2) / 256;
+              if (d <= 256) {
+                // Ramps smoothly from 30 (at dist = 65536) to 255 right at the solar surface (dist <= 24576, d <= 36)
+                const heat = Math.round(((256 - d) / (256 - 36)) * (255 - 30));
+                cabinTemp = Math.min(255, 30 + Math.max(0, heat));
+                if (cabinTemp >= 255) {
+                  triggerGameOver();
+                  gameLoopRef.current = requestAnimationFrame(updateGame);
+                  return;
+                }
+              }
+            }
+          }
+
+          // Update Explosion Expansion
+          universeRef.current.forEach(obj => {
+            if ((obj.flags & FLG_EXPLOSION) && !(obj.flags & FLG_REMOVE)) {
+              obj.exp_delta += 4;
+              if (obj.exp_delta > 251) {
+                obj.flags |= FLG_REMOVE;
+              }
+            }
+          });
+
+          // 2. AI & Tactics
+          mcountRef.current = (mcountRef.current + 1) & 255;
+          const mcount = mcountRef.current;
+
+          if (mcount === 0) {
+            random_encounter(universeRef.current, false, commanderRef.current);
+          }
+
+          for (let i = 0; i < universeRef.current.length; i++) {
+            if (universeRef.current[i].type === ShipType.MISSILE) {
+              missile_tactics(i, universeRef.current, ecmActiveRef.current > 0);
+            } else {
+              tactics(i, universeRef.current, mcount);
+            }
+          }
+
+          // 2.2 ECM Timer
+          if (ecmActiveRef.current > 0) {
+            const nextEcm = ecmActiveRef.current - 1;
+            ecmActiveRef.current = nextEcm;
+            setEcmActive(nextEcm);
+            energy = Math.max(0, energy - 0.5);
+          }
+
+          // 3. Cleanup Removed/Far Objects
+          universeRef.current = universeRef.current.filter((obj, idx) => {
+            if (targetIndexRef.current === idx && (obj.flags & FLG_DEAD)) {
+              setTargetIndex(null);
+              targetIndexRef.current = null;
+              showTimedMessage('TARGET LOST', 1500);
+            }
+
+            if (obj.type > 0 && obj.distance > 57344 && obj.type !== ShipType.CORIOLIS && obj.type !== ShipType.DODEC) {
+              return false;
+            }
+
+            if (obj.flags & FLG_REMOVE) {
+              const bounty = SHIP_DATA[obj.type]?.bounty || 0;
+              if (bounty > 0) {
+                setCommander(prev => ({ ...prev, credits: prev.credits + bounty }));
+                showTimedMessage(`BOUNTY: ${(bounty / 10).toFixed(1)} CR`, 2000);
+              }
+              return false;
+            }
+            return true;
+          });
+
+          // 4. Combat, Collisions, Docking & Shield Regeneration
+          let damaged = false;
+          let newCondition = Condition.GREEN;
+          if (energy < 128 || altitude < 64 || cabinTemp > 192) newCondition = Condition.RED;
+          else if (altitude < 128 || cabinTemp >= 128) newCondition = Condition.YELLOW;
+
+          for (let i = 0; i < universeRef.current.length; i++) {
+            const obj = universeRef.current[i];
+
+            if (obj.flags & (FLG_ANGRY | FLG_HOSTILE)) {
+              if (newCondition !== Condition.RED) newCondition = Condition.YELLOW;
+              if (obj.flags & FLG_FIRING) newCondition = Condition.RED;
+            }
+
+            // Enemy Laser Hits
+            if ((obj.flags & FLG_FIRING) && (obj.flags & FLG_DEAD) === 0) {
+              const damage = SHIP_DATA[obj.type]?.laserStrength || 0;
+              if (damage > 0) {
+                if (obj.location.z >= 0) {
+                  frontShield = Math.max(0, frontShield - damage);
+                  if (frontShield === 0) energy = Math.max(0, energy - damage / 2);
+                } else {
+                  aftShield = Math.max(0, aftShield - damage);
+                  if (aftShield === 0) energy = Math.max(0, energy - damage / 2);
+                }
+                damaged = true;
+              }
+            }
+
+            // Missile impact on player
+            if (obj.type === ShipType.MISSILE && obj.target === -1 && obj.distance < 256 && (obj.flags & FLG_DEAD)) {
+              energy -= 100;
+              frontShield = 0;
+              aftShield = 0;
+              damaged = true;
+              soundManager.play(Snd.EXPLODE);
+              showTimedMessage('MISSILE HIT', 2000);
+            }
+
+            // Station Docking / Scooping / Ship Collision
+            if (
+              obj.type > 0 &&
+              obj.type !== ShipType.MISSILE &&
+              !(obj.flags & FLG_DEAD) &&
+              !(obj.flags & FLG_EXPLOSION)
+            ) {
+              if ((obj.type === ShipType.CORIOLIS || obj.type === ShipType.DODEC) && obj.distance < 200) {
+                const forgivingLanding =
+                  flightModeRef.current === 'LANDING' &&
+                  speed <= 16 &&
+                  obj.location.z > 0 &&
+                  obj.rotmat[2].z < -0.5;
+                if (is_docking_aligned(obj, autoPilotRef.current) || forgivingLanding) {
+                  dock();
+                  gameLoopRef.current = requestAnimationFrame(updateGame);
+                  return;
+                } else {
+                  // Bounce gently off station hull & warn
+                  speed = Math.max(0, Math.min(speed, 2));
+                  obj.location.z += obj.location.z >= 0 ? 120 : -120;
+                  frontShield = Math.max(0, frontShield - 15);
+                  soundManager.play(Snd.CRASH);
+                  showTimedMessage('ALIGN WITH DOCKING SLOT', 2000);
+                }
+              } else if (obj.type !== ShipType.CORIOLIS && obj.type !== ShipType.DODEC && obj.distance < 150) {
+                const result = scoop_item(i, universeRef.current, commanderRef.current, marketRef.current, showTimedMessage);
+                if (result.captured) {
+                  setCommander({ ...commanderRef.current });
+                }
+                if (result.damage > 0) {
+                  energy -= result.damage;
+                  frontShield = Math.max(0, frontShield - result.damage);
+                  damaged = true;
+                }
+              }
+            }
+          }
+
+          setCondition(newCondition);
+
+          if (damaged) {
+            soundManager.play(Snd.INCOMING_FIRE_1);
+          }
+
+          if (energy <= 0) {
+            triggerGameOver();
+            gameLoopRef.current = requestAnimationFrame(updateGame);
+            return;
+          }
+
+          if ((mcount & 7) === 0) {
+            if (energy > 127) {
+              if (frontShield < 255) { frontShield++; energy--; }
+              if (aftShield < 255) { aftShield++; energy--; }
+            }
+            if (energy < 255) {
+              energy = Math.min(255, energy + (commanderRef.current.equipment.includes(Equipment.ENERGY_UNIT) ? 2 : 1));
+            }
+          }
+
+          if (laserTemp > 0) laserTemp = Math.max(0, laserTemp - 1);
+
+          const nextFlight: FlightState = {
+            speed,
+            roll,
+            climb,
+            yaw,
+            strafeX,
+            strafeY,
+            frontShield,
+            aftShield,
+            energy,
+            altitude,
+            cabinTemp,
+            laserTemp,
+          };
+          flightStateRef.current = nextFlight;
+          setFlightState(nextFlight);
+        }
+      }
+
+      gameLoopRef.current = requestAnimationFrame(updateGame);
+    };
+
+    gameLoopRef.current = requestAnimationFrame(updateGame);
+    return () => cancelAnimationFrame(gameLoopRef.current);
+  }, [dock, fireLaser, showTimedMessage, triggerGameOver]);
+
+  // Actions
+  const setScreen = useCallback((screen: Screen) => {
+    const prev = currentScreenRef.current;
+    if (
+      (prev === Screen.FRONT_VIEW && screen === Screen.REAR_VIEW) ||
+      (prev === Screen.REAR_VIEW && screen === Screen.FRONT_VIEW) ||
+      (prev === Screen.LEFT_VIEW && screen === Screen.RIGHT_VIEW) ||
+      (prev === Screen.RIGHT_VIEW && screen === Screen.LEFT_VIEW)
+    ) {
+      flip_stars(starsRef.current);
+    }
+
+    if (screen === Screen.GALACTIC_CHART || screen === Screen.SHORT_RANGE_CHART) {
+      setChartResetCounter(c => c + 1);
+    }
+
+    if (
+      screen !== Screen.FRONT_VIEW &&
+      screen !== Screen.REAR_VIEW &&
+      screen !== Screen.LEFT_VIEW &&
+      screen !== Screen.RIGHT_VIEW
+    ) {
+      try {
+        if (document.pointerLockElement) document.exitPointerLock();
+      } catch {
+        // ignore
+      }
+    }
+
+    setPreviousScreen(prev);
+    setCurrentScreen(screen);
+    currentScreenRef.current = screen;
+    setMessage('');
+
+    if (screen === Screen.INTRO_ONE) {
+      soundManager.playMusic(Snd.ELITE_THEME, true);
+      universeRef.current = [];
+      starsRef.current = create_new_stars(false);
+      skyRotMatRef.current = createIdentityMatrix();
+    }
+
+    if (screen === Screen.INTRO_TWO) {
+      setIntroShipId(ShipType.MISSILE);
+      introStateRef.current = {
+        shipId: ShipType.MISSILE,
+        direction: -100,
+        shipBump: 1,
+        showTime: 0,
+        z: 4500,
+      };
+      universeRef.current = [];
+      starsRef.current = create_new_stars(false);
+      skyRotMatRef.current = createIdentityMatrix();
+      soundManager.playMusic(Snd.BLUE_DANUBE, true);
+    }
+  }, []);
+
+  const handleSetHyperspacePlanet = (planet: GalaxySeed) => {
+    setHyperspacePlanet(planet);
+  };
+
+  const findPlanetByName = (name: string): GalaxySeed | null => {
+    const targetName = name.toLowerCase();
+    let foundPlanet: GalaxySeed | null = null;
+    let foundGalaxyNum = -1;
+
+    let searchGlx = { ...commander.galaxy };
+    let searchGlxNum = commander.galaxyNumber;
+
+    for (let g = 0; g < 8; g++) {
+      const glx = { ...searchGlx };
+      for (let i = 0; i < 256; i++) {
+        const pName = name_planet(glx).toLowerCase();
+        if (pName === targetName) {
+          foundPlanet = { ...glx };
+          foundGalaxyNum = searchGlxNum;
+          break;
+        }
+        waggle_galaxy(glx);
+        waggle_galaxy(glx);
+        waggle_galaxy(glx);
+        waggle_galaxy(glx);
+      }
+      if (foundPlanet) break;
+
+      searchGlx = next_galaxy(searchGlx);
+      searchGlxNum = (searchGlxNum + 1) % 8;
+    }
+
+    if (foundPlanet) {
+      if (foundGalaxyNum === commander.galaxyNumber) {
+        showTimedMessage(`TARGET: ${name}`);
+        setHyperspacePlanet(foundPlanet);
+        setScreen(Screen.SHORT_RANGE_CHART);
+      } else {
+        showTimedMessage(`TARGET: ${name} (GALAXY ${foundGalaxyNum + 1})`);
+      }
+      return foundPlanet;
+    } else {
+      showTimedMessage('UNKNOWN PLANET');
+      return null;
+    }
+  };
+
+  const buyGood = (index: number) => {
+    if (view !== View.DOCKED) return;
+    const item = market[index];
+    if (item.currentQuantity <= 0) return;
+    if (commander.credits < item.currentPrice) return;
+
+    let currentTotal = 0;
+    commander.currentCargo.forEach((qty, idx) => {
+      if (market[idx].units === Unit.TONNES) currentTotal += qty;
+    });
+
+    if (item.units === Unit.TONNES && currentTotal >= commander.cargoCapacity) return;
+
+    const newCommander = { ...commander };
+    newCommander.credits -= item.currentPrice;
+    newCommander.currentCargo = [...commander.currentCargo];
+    newCommander.currentCargo[index]++;
+    setCommander(newCommander);
+
+    const newMarket = [...market];
+    newMarket[index] = { ...newMarket[index], currentQuantity: newMarket[index].currentQuantity - 1 };
+    setMarket(newMarket);
+  };
+
+  const sellGood = (index: number) => {
+    if (view !== View.DOCKED) return;
+    if (commander.currentCargo[index] <= 0) return;
+
+    const newCommander = { ...commander };
+    newCommander.credits += market[index].currentPrice;
+    newCommander.currentCargo = [...commander.currentCargo];
+    newCommander.currentCargo[index]--;
+    setCommander(newCommander);
+
+    const newMarket = [...market];
+    newMarket[index] = { ...newMarket[index], currentQuantity: newMarket[index].currentQuantity + 1 };
+    setMarket(newMarket);
+  };
+
+  const buyFuel = (cost: number) => {
+    if (commander.credits >= cost && commander.fuel < 70) {
+      const newCommander = { ...commander, credits: commander.credits - cost, fuel: 70 };
+      setCommander(newCommander);
+      showTimedMessage('FUEL TANK FILLED');
+    }
+  };
+
+  const buyMissile = () => {
+    if (commander.missiles >= 4) return;
+    const price = 300;
+    if (commander.credits >= price) {
+      const newCommander = { ...commander, credits: commander.credits - price, missiles: commander.missiles + 1 };
+      setCommander(newCommander);
+      showTimedMessage('MISSILE LOADED');
+    }
+  };
+
+  const buyEquipmentItem = (id: Equipment, price: number) => {
+    if (commander.equipment.includes(id)) return;
+    if (commander.credits >= price) {
+      const newCommander = { ...commander, credits: commander.credits - price };
+      if (id === Equipment.CARGO_BAY) newCommander.cargoCapacity = 35;
+      newCommander.equipment = [...commander.equipment, id];
+      setCommander(newCommander);
+      showTimedMessage('ITEM INSTALLED');
+    }
+  };
+
+  const getLaserRefund = (type: LaserType) => {
+    switch (type) {
+      case LaserType.PULSE: return 4000;
+      case LaserType.BEAM: return 10000;
+      case LaserType.MINING: return 8000;
+      case LaserType.MILITARY: return 60000;
+      default: return 0;
+    }
+  };
+
+  const buyLaser = (laserType: LaserType, mount: 'FRONT' | 'REAR' | 'LEFT' | 'RIGHT', price: number) => {
+    if (commander.credits < price) return;
+    const newCommander = { ...commander };
+    let refund = 0;
+
+    if (mount === 'FRONT') { refund = getLaserRefund(commander.frontLaser); newCommander.frontLaser = laserType; }
+    if (mount === 'REAR') { refund = getLaserRefund(commander.rearLaser); newCommander.rearLaser = laserType; }
+    if (mount === 'LEFT') { refund = getLaserRefund(commander.leftLaser); newCommander.leftLaser = laserType; }
+    if (mount === 'RIGHT') { refund = getLaserRefund(commander.rightLaser); newCommander.rightLaser = laserType; }
+
+    newCommander.credits = newCommander.credits - price + refund;
+    setCommander(newCommander);
+    showTimedMessage(`${mount} LASER INSTALLED`);
+  };
+
+  const saveGame = async () => {
+    showTimedMessage('SAVING...');
+    try {
+      await saveCommanderToDB({ commander, dockedPlanet, hyperspacePlanet });
+      showTimedMessage('GAME SAVED');
+    } catch (e) {
+      console.error('Save failed', e);
+      showTimedMessage('SAVE FAILED');
+    }
+  };
+
+  const loadGame = async () => {
+    showTimedMessage('LOADING...');
+    try {
+      const saved = await loadCommanderFromDB('JAMESON');
+      if (saved) {
+        setCommander(saved.commander);
+        setDockedPlanet(saved.dockedPlanet);
+        setHyperspacePlanet(saved.hyperspacePlanet);
+        updatePlanetData(saved.dockedPlanet, saved.commander);
+        setScreen(Screen.CMDR_STATUS);
+        setView(View.DOCKED);
+        showTimedMessage('GAME LOADED');
+      } else {
+        showTimedMessage('NO SAVE FOUND');
+      }
+    } catch (e) {
+      console.error('Load failed', e);
+      showTimedMessage('LOAD FAILED');
+    }
+  };
+
+  const resetGame = () => {
+    const freshCommander = getInitialCommander();
+    setCommander(freshCommander);
+
+    const initPlanet = find_planet(freshCommander.shipX, freshCommander.shipY, INITIAL_SEED);
+    setDockedPlanet(initPlanet);
+    setHyperspacePlanet(initPlanet);
+
+    const pData = generate_planet_data(initPlanet);
+    setCurrentPlanetData(pData);
+    setMarket(generate_stock_market(freshCommander, pData));
+
+    setView(View.DOCKED);
+    setMessage('');
+    setMissionText('');
+    setPendingMissionId(0);
+    setAutoPilot(false);
+    setFlightMode('BATTLE');
+    setFlightState(INITIAL_FLIGHT_STATE);
+    flightStateRef.current = INITIAL_FLIGHT_STATE;
+    heldControlsRef.current.clear();
+    headAimRef.current = { yaw: 0, pitch: 0, locked: false };
+
+    setIntroShipId(ShipType.COBRA3);
+    universeRef.current = [];
+    skyRotMatRef.current = createIdentityMatrix();
+    introStateRef.current = {
+      shipId: ShipType.MISSILE,
+      direction: -100,
+      shipBump: 1,
+      showTime: 0,
+      z: 4500,
+    };
+
+    soundManager.stopMusic();
+    setScreen(Screen.INTRO_ONE);
+  };
+
+  const launch = () => {
+    if (view === View.DOCKED) {
+      soundManager.play(Snd.LAUNCH);
+      soundManager.stopMusic();
+      startBreakPattern(() => {
+        setView(View.FLIGHT);
+        viewRef.current = View.FLIGHT;
+        setCurrentScreen(Screen.FRONT_VIEW);
+        currentScreenRef.current = Screen.FRONT_VIEW;
+        const launchedFlight: FlightState = { ...INITIAL_FLIGHT_STATE, speed: 12, roll: 0, climb: 0 };
+        setFlightState(launchedFlight);
+        flightStateRef.current = launchedFlight;
+        setFlightMode('BATTLE');
+        setAutoPilot(false);
+        universeRef.current = spawn_initial_universe(dockedPlanet, currentPlanetDataRef.current);
+        starsRef.current = create_new_stars(false);
+        skyRotMatRef.current = createIdentityMatrix();
+        setMessage('');
+        setCondition(Condition.GREEN);
+      });
+    }
+  };
+
+  const jumpWarp = () => {
+    if (viewRef.current !== View.FLIGHT || autoPilotRef.current) return;
+
+    // Check mass-lock from nearby ships or planet/station
+    for (const obj of universeRef.current) {
+      if (
+        obj.type > 0 &&
+        !(obj.flags & FLG_DEAD) &&
+        obj.type !== ShipType.ASTEROID &&
+        obj.type !== ShipType.CARGO &&
+        obj.type !== ShipType.ALLOY &&
+        obj.type !== ShipType.ROCK &&
+        obj.type !== ShipType.BOULDER &&
+        obj.type !== ShipType.ESCAPE_CAPSULE &&
+        obj.distance < 12000
+      ) {
+        showTimedMessage('MASS LOCKED', 1500);
+        return;
+      }
+      if ((obj.type === ShipType.PLANET || obj.type === ShipType.SUN) && obj.distance < 75001) {
+        showTimedMessage('MASS LOCKED', 1500);
+        return;
+      }
+    }
+
+    const jump = 1024;
+    for (const obj of universeRef.current) {
+      obj.location.z -= jump;
+      obj.distance = Math.sqrt(obj.location.x ** 2 + obj.location.y ** 2 + obj.location.z ** 2);
+    }
+    set_warp_stars(true);
+    warpPulseRef.current = true;
+    soundManager.play(Snd.BEEP);
+  };
+
+  const hyperspace = () => {
+    if (view !== View.FLIGHT || autoPilot) return;
+
+    const dist = calc_distance(dockedPlanet, hyperspacePlanet);
+    if (dist === 0) {
+      showTimedMessage('ALREADY AT SYSTEM');
+      return;
+    }
+    if (commander.fuel >= dist) {
+      soundManager.play(Snd.HYPERSPACE);
+
+      startBreakPattern(() => {
+        const newCommander = { ...commander };
+        newCommander.fuel -= dist;
+        newCommander.marketRnd = rand255();
+
+        const jumpHistory = newCommander.jumpHistory ? [...newCommander.jumpHistory] : [];
+        if (jumpHistory.length === 0) {
+          jumpHistory.push({ galaxy: commander.galaxyNumber, d: dockedPlanet.d, b: dockedPlanet.b });
+        }
+        jumpHistory.push({ galaxy: newCommander.galaxyNumber, d: hyperspacePlanet.d, b: hyperspacePlanet.b });
+        newCommander.jumpHistory = jumpHistory;
+
+        setCommander(newCommander);
+        setDockedPlanet(hyperspacePlanet);
+        updatePlanetData(hyperspacePlanet, newCommander);
+
+        setView(View.FLIGHT);
+        viewRef.current = View.FLIGHT;
+        setCurrentScreen(Screen.FRONT_VIEW);
+        currentScreenRef.current = Screen.FRONT_VIEW;
+
+        const arrivedFlight: FlightState = { ...flightStateRef.current, speed: 12, roll: 0, climb: 0 };
+        setFlightState(arrivedFlight);
+        flightStateRef.current = arrivedFlight;
+
+        universeRef.current = spawn_hyperspace_universe(hyperspacePlanet);
+        starsRef.current = create_new_stars(false);
+        skyRotMatRef.current = createIdentityMatrix();
+
+        showTimedMessage(`HYPERSPACE: ${name_planet(hyperspacePlanet).toUpperCase()}`);
+        setCondition(Condition.GREEN);
+        checkMissions(newCommander, hyperspacePlanet);
+      });
+    } else {
+      showTimedMessage('INSUFFICIENT FUEL');
+    }
+  };
+
+  const galacticHyperspace = () => {
+    if (!commander.equipment.includes(Equipment.GAL_DRIVE)) {
+      showTimedMessage('GALACTIC DRIVE NOT FITTED');
+      return;
+    }
+
+    soundManager.play(Snd.HYPERSPACE);
+    startBreakPattern(() => {
+      const newCommander = { ...commander };
+      newCommander.equipment = newCommander.equipment.filter(e => e !== Equipment.GAL_DRIVE);
+      newCommander.galaxyNumber = (newCommander.galaxyNumber + 1) % 8;
+      newCommander.galaxy = next_galaxy(newCommander.galaxy);
+
+      const startPlanet = find_planet(0x60, 0x60, newCommander.galaxy);
+      const jumpHistory = newCommander.jumpHistory ? [...newCommander.jumpHistory] : [];
+      if (jumpHistory.length === 0) {
+        jumpHistory.push({ galaxy: commander.galaxyNumber, d: dockedPlanet.d, b: dockedPlanet.b });
+      }
+      jumpHistory.push({ galaxy: newCommander.galaxyNumber, d: startPlanet.d, b: startPlanet.b });
+      newCommander.jumpHistory = jumpHistory;
+
+      setCommander(newCommander);
+      setDockedPlanet(startPlanet);
+      setHyperspacePlanet(startPlanet);
+      updatePlanetData(startPlanet, newCommander);
+
+      setView(View.FLIGHT);
+      viewRef.current = View.FLIGHT;
+      setCurrentScreen(Screen.FRONT_VIEW);
+      currentScreenRef.current = Screen.FRONT_VIEW;
+      universeRef.current = spawn_hyperspace_universe(startPlanet);
+      starsRef.current = create_new_stars(false);
+      skyRotMatRef.current = createIdentityMatrix();
+
+      showTimedMessage('GALACTIC HYPERSPACE');
+      setCondition(Condition.GREEN);
+    });
+  };
+
+  const acceptMission = () => {
+    if (currentScreen !== Screen.MISSION) return;
+
+    const newCommander = { ...commander, mission: pendingMissionId };
+    if (pendingMissionId === 3) {
+      newCommander.score += 256;
+      newCommander.credits += 50000;
+    } else if (pendingMissionId === 6) {
+      newCommander.score += 256;
+      if (!newCommander.equipment.includes(Equipment.ENERGY_UNIT)) {
+        newCommander.equipment = [...newCommander.equipment, Equipment.ENERGY_UNIT];
+      }
+    }
+
+    setCommander(newCommander);
+    setScreen(Screen.CMDR_STATUS);
+  };
+
+  const toggleAutoPilot = () => {
+    if (view === View.DOCKED) return;
+    if (!commander.equipment.includes(Equipment.DOCK_COMP)) {
+      showTimedMessage('NOT FITTED');
+      return;
+    }
+
+    if (autoPilot) {
+      setAutoPilot(false);
+      soundManager.stopMusic();
+      showTimedMessage('AUTOPILOT OFF', 1500);
+    } else {
+      const hasStation = universeRef.current.some(
+        u => (u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC) && !(u.flags & FLG_DEAD)
+      );
+      if (settingsRef.current.instantDock === 1 && hasStation) {
+        dock();
+        return;
+      }
+      setAutoPilot(true);
+      soundManager.playMusic(Snd.BLUE_DANUBE, true);
+      showTimedMessage('DOCKING COMPUTER ON', 1800);
+    }
+  };
+
+  const activateEnergyBomb = () => {
+    if (view !== View.FLIGHT || autoPilot) return;
+    if (!commander.equipment.includes(Equipment.ENERGY_BOMB)) {
+      showTimedMessage('ENERGY BOMB NOT FITTED');
+      return;
+    }
+
+    soundManager.play(Snd.EXPLODE);
+    showTimedMessage('ENERGY BOMB DETONATED');
+
+    const newCommander = {
+      ...commander,
+      equipment: commander.equipment.filter(e => e !== Equipment.ENERGY_BOMB),
+    };
+    setCommander(newCommander);
+
+    universeRef.current.forEach((obj, idx) => {
+      if (
+        obj.type > 0 &&
+        obj.type !== ShipType.PLANET &&
+        obj.type !== ShipType.SUN &&
+        obj.type !== ShipType.CORIOLIS &&
+        obj.type !== ShipType.DODEC
+      ) {
+        explode_object(idx, universeRef.current);
+      }
+    });
+  };
+
+  const launchEscapePod = () => {
+    if (view !== View.FLIGHT || autoPilot) return;
+    if (!commander.equipment.includes(Equipment.ESCAPE_POD)) {
+      showTimedMessage('ESCAPE POD NOT FITTED');
+      return;
+    }
+
+    soundManager.play(Snd.LAUNCH);
+    showTimedMessage('ESCAPE POD LAUNCHED');
+
+    const newCommander = {
+      ...commander,
+      equipment: commander.equipment.filter(e => e !== Equipment.ESCAPE_POD),
+      legalStatus: 0,
+      fuel: 70,
+      currentCargo: new Array(17).fill(0),
+    };
+    setCommander(newCommander);
+    dock();
+  };
+
+  // --- Combat Controls ---
+  const activateECM = () => {
+    if (view !== View.FLIGHT || autoPilot || ecmActive > 0) return;
+    if (!commander.equipment.includes(Equipment.ECM)) {
+      showTimedMessage('ECM NOT FITTED');
+      return;
+    }
+
+    showTimedMessage('E.C.M.');
+    setEcmActive(32);
+    ecmActiveRef.current = 32;
+    soundManager.play(Snd.ECM);
+  };
+
+  const targetMissile = () => {
+    if (view !== View.FLIGHT || autoPilot) return;
+    if (flightModeRef.current === 'LANDING') {
+      showTimedMessage('SWITCH TO BATTLE MODE', 1500);
+      return;
+    }
+    if (commander.missiles === 0) {
+      showTimedMessage('NO MISSILES');
+      return;
+    }
+
+    if (targetIndexRef.current === null) {
+      const hit = check_target(universeRef.current, 0, currentScreenRef.current);
+      if (hit !== -1) {
+        setTargetIndex(hit);
+        targetIndexRef.current = hit;
+        const name = SHIP_DATA[universeRef.current[hit].type]?.name || 'TARGET';
+        showTimedMessage(`LOCKED: ${name.toUpperCase()}`, 2000);
+        soundManager.play(Snd.BEEP);
+      } else {
+        showTimedMessage('NO TARGET IN SIGHTS', 1200);
+        soundManager.play(Snd.BOOP);
+      }
+    } else {
+      unarmMissile();
+    }
+  };
+
+  const fireMissile = () => {
+    if (view !== View.FLIGHT || autoPilot) return;
+    if (flightModeRef.current === 'LANDING') {
+      showTimedMessage('SWITCH TO BATTLE MODE', 1500);
+      return;
+    }
+    if (commander.missiles === 0) {
+      showTimedMessage('NO MISSILES');
+      return;
+    }
+    if (targetIndexRef.current === null) {
+      targetMissile();
+      return;
+    }
+
+    const tIdx = targetIndexRef.current;
+    const newCommander = { ...commander, missiles: commander.missiles - 1 };
+    setCommander(newCommander);
+
+    const rotmat = create_init_matrix();
+    set_init_matrix(rotmat);
+    rotmat[2].z = 1.0; // Launch forward along +Z
+    rotmat[0].x = 1.0;
+
+    const missile = create_universe_object(ShipType.MISSILE, 0, -28, 30, rotmat);
+    missile.velocity = Math.max(20, flightStateRef.current.speed * 2);
+    missile.flags = FLG_ANGRY;
+    missile.target = tIdx;
+
+    universeRef.current.push(missile);
+
+    if (universeRef.current[tIdx] && universeRef.current[tIdx].type > ShipType.ROCK) {
+      universeRef.current[tIdx].flags |= FLG_ANGRY;
+    }
+
+    soundManager.play(Snd.MISSILE);
+    showTimedMessage('MISSILE LAUNCHED', 1800);
+    setTargetIndex(null);
+    targetIndexRef.current = null;
+  };
+
+  // --- Discrete Flight Controls (for UI buttons & wheel) ---
+  const increaseSpeed = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, speed: Math.min(flightStateRef.current.speed + 2, MAX_SPEED) };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const decreaseSpeed = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, speed: Math.max(flightStateRef.current.speed - 2, 0) };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const increaseRoll = () => {
+    if (autoPilotRef.current) return;
+    const val = flightModeRef.current === 'LANDING'
+      ? STATION_MATCH_ROLL
+      : Math.min(flightStateRef.current.roll + 2, MAX_ROLL);
+    const next = { ...flightStateRef.current, roll: val };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const decreaseRoll = () => {
+    if (autoPilotRef.current) return;
+    const val = flightModeRef.current === 'LANDING'
+      ? -STATION_MATCH_ROLL
+      : Math.max(flightStateRef.current.roll - 2, -MAX_ROLL);
+    const next = { ...flightStateRef.current, roll: val };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const increaseClimb = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, climb: Math.min(flightStateRef.current.climb + 2, MAX_CLIMB) };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const decreaseClimb = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, climb: Math.max(flightStateRef.current.climb - 2, -MAX_CLIMB) };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const centerRoll = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, roll: 0 };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+  const centerClimb = () => {
+    if (autoPilotRef.current) return;
+    const next = { ...flightStateRef.current, climb: 0 };
+    flightStateRef.current = next;
+    setFlightState(next);
+  };
+
+  // Trigger intro music immediately (queues cleanly if browser awaits first gesture)
+  useEffect(() => {
+    if (currentScreen === Screen.INTRO_ONE) {
+      void soundManager.playMusic(Snd.ELITE_THEME, true);
+    }
+  }, [currentScreen]);
+
+  return (
+    <GameContext.Provider
+      value={{
+        commander,
+        currentScreen,
+        previousScreen,
+        view,
+        dockedPlanet,
+        hyperspacePlanet,
+        currentPlanetData,
+        market,
+        message,
+        missionText,
+        flightState,
+        flightStateRef,
+        flightMode,
+        universe: universeRef,
+        stars: starsRef,
+        skyRotMat: skyRotMatRef,
+        warpPulse: warpPulseRef,
+        headAim: headAimRef,
+        laserFlash: laserFlashRef,
+        heldControls: heldControlsRef,
+        autoPilot,
+        introShipId,
+        targetIndex,
+        ecmActive,
+        condition,
+        chartResetCounter,
+        settings,
+        controls,
+        activeBindings,
+        galacticHeatMap,
+        heatMapInfo,
+        showJumpHistory,
+        setScreen,
+        setHyperspacePlanet: handleSetHyperspacePlanet,
+        findPlanetByName,
+        updateSettings,
+        setControlProfile,
+        setControlBinding,
+        resetControlProfile,
+        setGalacticHeatMap,
+        setHeatMapInfo,
+        setShowJumpHistory,
+        buyGood,
+        sellGood,
+        buyFuel,
+        buyMissile,
+        buyEquipmentItem,
+        buyLaser,
+        saveGame,
+        loadGame,
+        resetGame,
+        launch,
+        hyperspace,
+        galacticHyperspace,
+        jumpWarp,
+        acceptMission,
+        toggleAutoPilot,
+        toggleFlightMode,
+        stepIntroShip,
+        addHeadLook,
+        setPointerLocked,
+        activateEnergyBomb,
+        launchEscapePod,
+        fireMissile,
+        targetMissile,
+        unarmMissile,
+        activateECM,
+        increaseSpeed,
+        decreaseSpeed,
+        increaseRoll,
+        decreaseRoll,
+        increaseClimb,
+        decreaseClimb,
+        centerRoll,
+        centerClimb,
+        fireLaser,
+      }}
+    >
+      {children}
+    </GameContext.Provider>
+  );
+};
+
+export const useGame = () => {
+  const context = useContext(GameContext);
+  if (!context) {
+    throw new Error('useGame must be used within a GameProvider');
+  }
+  return context;
+};
