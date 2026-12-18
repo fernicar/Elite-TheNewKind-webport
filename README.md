@@ -8,6 +8,12 @@ This project adheres to the **There Is No Source (TINS)** paradigm. This documen
 The goal is to preserve the exact logic, procedural generation algorithms, and gameplay loop of the original *Elite* (specifically C.J. Pinder's "The New Kind" reverse-engineering of the BBC Micro version), while porting the display and input layers to modern Web technologies (React, TypeScript, Three.js).
 Source code forked from fesh0r [newkind](https://github.com/fesh0r/newkind) as guidance for the port.
 
+### 1.3 Demo Video
+<video controls width="100%">
+  <source src="screencapture/Elite%20-The%20New%20Kind-%20Web%20port.mp4" type="video/mp4">
+  Your browser does not support the video tag.
+</video>
+
 ### 1.2 Architectural Constraints
 *   **Platform:** Web Browser (HTML5).
 *   **Framework:** React 19+ (Functional Components, Hooks).
