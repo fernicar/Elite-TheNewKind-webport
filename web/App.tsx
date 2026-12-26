@@ -585,20 +585,27 @@ const MainViewport = () => {
 
   switch (currentScreen) {
     case Screen.INTRO_ONE:
-      showDashboard = false;
       content = (
         <div className="w-full h-full relative bg-black font-mono text-[22px] leading-tight">
           <SpaceView />
-          <div className="absolute inset-0 flex flex-col items-center justify-between py-2 px-1 text-center pointer-events-none">
-              <div className="animate-pulse">
+          <div className="absolute inset-0 flex flex-col items-center justify-between py-1.5 px-1 text-center pointer-events-none">
+              <div className="animate-pulse w-full flex justify-center mix-blend-screen">
                  {assetManager.getImage(AssetKeys.LOGO) ? (
-                     <img src={assetManager.getSrc(AssetKeys.LOGO)} alt="ELITE" className="pixelated w-[56%] mx-auto" />
+                     <img
+                       src={assetManager.getSrc(AssetKeys.LOGO)}
+                       alt="ELITE"
+                       className="pixelated w-[50%] max-w-[188px] h-auto mx-auto"
+                       style={{ imageRendering: 'pixelated' }}
+                     />
                  ) : (
-                     <div className="text-yellow-400 text-[54px] font-bold" style={{ textShadow: "4px 4px 0px #aa0000" }}>ELITE</div>
+                     <div className="text-yellow-400 text-[40px] font-bold" style={{ textShadow: "3px 3px 0px #aa0000" }}>ELITE</div>
                  )}
               </div>
-              <div className="flex flex-col items-center gap-0.5 bg-black/55 px-2 py-1 pointer-events-auto">
-                  <p className="text-white text-[18px]">Original Game (C) I.Bell & D.Braben.</p>
+              <div
+                className="flex flex-col items-center gap-0.5 px-2 py-0.5 pointer-events-auto"
+                style={{ textShadow: '0 1px 2px #000, 0 0 4px #000' }}
+              >
+                  <p className="text-white text-[18px]">Elite BBC (C) I.Bell & D.Braben.</p>
                   <p className="text-white text-[18px]">Re-engineered by C.J.Pinder.</p>
                   <p className="text-yellow-400 text-[22px] font-bold mt-0.5">
                     Load New Commander (
@@ -612,8 +619,7 @@ const MainViewport = () => {
         </div>
       );
       break;
-    case Screen.INTRO_TWO:
-        showDashboard = false;
+    case Screen.INTRO_TWO: {
         const shipName = SHIP_DATA[introShipId]?.name || "Ship";
         content = (
             <div
@@ -624,13 +630,23 @@ const MainViewport = () => {
                 }}
             >
                 <SpaceView />
-                <div className="absolute inset-0 flex flex-col items-center justify-between py-2 px-1 text-center pointer-events-none">
-                     {assetManager.getImage(AssetKeys.LOGO) ? (
-                         <img src={assetManager.getSrc(AssetKeys.LOGO)} alt="ELITE" className="pixelated h-10 mx-auto opacity-90" />
-                     ) : (
-                         <div className="text-yellow-400 text-[40px] font-bold">ELITE</div>
-                     )}
-                    <div className="text-center pointer-events-none flex flex-col bg-black/55 px-2 py-1">
+                <div className="absolute inset-0 flex flex-col items-center justify-between py-1.5 px-1 text-center pointer-events-none">
+                     <div className="w-full flex justify-center mix-blend-screen opacity-90">
+                         {assetManager.getImage(AssetKeys.LOGO) ? (
+                             <img
+                               src={assetManager.getSrc(AssetKeys.LOGO)}
+                               alt="ELITE"
+                               className="pixelated w-[50%] max-w-[188px] h-auto mx-auto"
+                               style={{ imageRendering: 'pixelated' }}
+                             />
+                         ) : (
+                             <div className="text-yellow-400 text-[40px] font-bold" style={{ textShadow: "3px 3px 0px #aa0000" }}>ELITE</div>
+                         )}
+                     </div>
+                    <div
+                      className="text-center pointer-events-none flex flex-col px-2 py-0.5"
+                      style={{ textShadow: '0 1px 2px #000, 0 0 4px #000' }}
+                    >
                         <p className="text-white font-bold text-[24px]">{shipName}</p>
                         <p className="text-yellow-400 animate-pulse text-[20px]">Press Fire or Space, Commander.</p>
                     </div>
@@ -638,6 +654,7 @@ const MainViewport = () => {
             </div>
         );
         break;
+    }
     case Screen.CMDR_STATUS:
       content = <CommanderStatusView />;
       break;
