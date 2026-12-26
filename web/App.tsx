@@ -1394,6 +1394,9 @@ const GameInterface = () => {
                 }
             }
 
+            // Continuous trigger (supports holding J for smooth in-system jump)
+            if (e.key.toLowerCase() === 'j') jumpWarp();
+
             // Immediate triggers (ignore OS key repeat)
             if (!e.repeat) {
                 if (matchesBinding(e, activeBindings.fireLaser)) fireLaser();
@@ -1402,7 +1405,6 @@ const GameInterface = () => {
                     toggleFlightMode();
                 }
                 if (matchesBinding(e, activeBindings.dockingComputer)) toggleAutoPilot();
-                if (e.key.toLowerCase() === 'j') jumpWarp();
                 if (matchesBinding(e, activeBindings.missileLock)) {
                     if (activeBindings.missileLaunch === activeBindings.missileLock) {
                         fireMissile();

@@ -18,6 +18,7 @@ import {
   computeShipBounds,
   localQuadToSvgPx,
 } from './shipProjection';
+import { findMainHullVertices, has3dThrusterCones } from './shipGeometry';
 
 interface ProjectedFaceInfo {
   idx: number;
@@ -91,7 +92,12 @@ function projectAllFaces(shipId: number, model: ShipModel3D, bounds: ShipBounds)
 // ============================================================================
 // BASE PROCEDURAL VECTOR PANELING (APPLIED TO EVERY PROJECTED FACE)
 // ============================================================================
-function renderBaseFaceSvg(shipId: number, pf: ProjectedFaceInfo, defs: string[]): string {
+function renderBaseFaceSvg(
+  shipId: number,
+  pf: ProjectedFaceInfo,
+  defs: string[],
+  hullVerts: Set<number>
+): string {
   const { idx, face, pts, cx, cy, minX, maxX, minY, maxY } = pf;
   const mat = face.material || 'HULL';
   const baseColor = face.color;
@@ -108,8 +114,13 @@ function renderBaseFaceSvg(shipId: number, pf: ProjectedFaceInfo, defs: string[]
     `;
   }
 
-  // Thruster flat patch (mostly covered by 3D nozzle cone, kept glowing as backup)
+  // Thruster flat patch: skip floating decals when real 3D cones exist, and render attached mounts as gunmetal
   if (mat === 'THRUSTER') {
+    if (has3dThrusterCones(shipId)) {
+      const isFloating = !hullVerts.has(face.pts[0]);
+      if (isFloating) return '';
+      return `<polygon points="${polyStr}" fill="#2e3642" stroke="#1b222c" stroke-width="2.5"/>`;
+    }
     const gid = `tg_${shipId}_${idx}`;
     defs.push(`
       <radialGradient id="${gid}" cx="50%" cy="50%" r="55%">
@@ -989,7 +1000,8 @@ export function buildShipAtlasSvg(shipId: number, model: ShipModel3D): string {
     return areaB - areaA;
   });
 
-  const baseLayer = sorted.map(pf => renderBaseFaceSvg(shipId, pf, defs)).join('\n');
+  const hullVerts = findMainHullVertices(model);
+  const baseLayer = sorted.map(pf => renderBaseFaceSvg(shipId, pf, defs, hullVerts)).join('\n');
 
   let heroLayer = '';
   if (shipId === ShipType.COBRA3) {
@@ -1025,12 +1037,354 @@ export function buildShipAtlasSvg(shipId: number, model: ShipModel3D): string {
 }
 
 // ============================================================================
-// LAZY ASYNC WEBGL2 TEXTURE CACHE FOR SVG HULL ATLASES
+// COLOR-STRIPPED DARK-LINE MATERIAL MAP GENERATOR (SPECULAR + HEIGHT + BUMP)
 // ============================================================================
+// Automatically extracts all dark panel seams, rivets, mullions, and recessed
+// grooves from the rasterized SVG atlas WITHOUT color tinting, producing a
+// packed RGBA texture for physically-motivated metallic shading in SHIP_FRAG:
+//   R = Bump Normal X (128 = flat)
+//   G = Bump Normal Y (128 = flat)
+//   B = Surface Height / Cavity AO (255 = flat alloy, 0 = deep recessed line)
+//   A = Specular Mask (255 = shiny metal/glass, 0 = matte non-specular dark line)
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+// Reusable scratch buffers to eliminate per-ship GC churn during pre-warming
+let scratchSize = 0;
+let scratchLum = new Float32Array(0);
+let scratchSat = new Float32Array(0);
+let scratchTmp = new Float32Array(0);
+let scratchBlur = new Float32Array(0);
+let scratchHeight = new Float32Array(0);
+let scratchSpec = new Uint8Array(0);
+
+function ensureScratchBuffers(n: number): void {
+  if (scratchSize === n) return;
+  scratchSize = n;
+  scratchLum = new Float32Array(n);
+  scratchSat = new Float32Array(n);
+  scratchTmp = new Float32Array(n);
+  scratchBlur = new Float32Array(n);
+  scratchHeight = new Float32Array(n);
+  scratchSpec = new Uint8Array(n);
+}
+
+export function buildHullMaterialMap(src: ImageData): ImageData {
+  const w = src.width;
+  const h = src.height;
+  const n = w * h;
+  const data = src.data;
+
+  ensureScratchBuffers(n);
+  const lum = scratchLum;
+  const sat = scratchSat;
+  const tmp = scratchTmp;
+  const blur = scratchBlur;
+  const height = scratchHeight;
+  const specMask = scratchSpec;
+
+  // 1. Strip RGB color down to perceived luminance (Rec. 709) and saturation
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    const r = data[o] / 255;
+    const g = data[o + 1] / 255;
+    const b = data[o + 2] / 255;
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    lum[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    sat[i] = maxC > 0.001 ? (maxC - minC) / maxC : 0;
+  }
+
+  // 2. Separable sliding-window box blur scaled to atlas resolution
+  //    to detect local dark grooves/rivets drawn across any colored hull face
+  const radius = Math.max(4, Math.round(w * (8 / 1024)));
+  const invSpan = 1 / (radius * 2 + 1);
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = lum[row] * (radius + 1);
+    for (let x = 1; x <= radius; x++) {
+      sum += lum[row + (x < w ? x : w - 1)];
+    }
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum * invSpan;
+      const xAdd = x + radius + 1 < w ? x + radius + 1 : w - 1;
+      const xSub = x - radius > 0 ? x - radius : 0;
+      sum += lum[row + xAdd] - lum[row + xSub];
+    }
+  }
+
+  for (let x = 0; x < w; x++) {
+    let sum = tmp[x] * (radius + 1);
+    for (let y = 1; y <= radius; y++) {
+      sum += tmp[(y < h ? y : h - 1) * w + x];
+    }
+    for (let y = 0; y < h; y++) {
+      blur[y * w + x] = sum * invSpan;
+      const yAdd = y + radius + 1 < h ? y + radius + 1 : h - 1;
+      const ySub = y - radius > 0 ? y - radius : 0;
+      sum += tmp[yAdd * w + x] - tmp[ySub * w + x];
+    }
+  }
+
+  // 3. Extract pure dark-line groove mask (0 = reflective metal, 1 = matte recessed line)
+  for (let i = 0; i < n; i++) {
+    const l = lum[i];
+    const s = sat[i];
+
+    // Deep near-black frames/mullions/outlines (catches tinted blacks like #091526, #131c28, #182738)
+    const deepBlack = 1 - smoothstep01(0.06, 0.175, l);
+
+    // Neutral dark ink (charcoal seams/vents/rivets; spares saturated crimson/blue/emerald paint)
+    const neutralWeight = 1 - smoothstep01(0.32, 0.68, s);
+    const darkInk = (1 - smoothstep01(0.14, 0.30, l)) * neutralWeight;
+
+    // Local valley detector (thin dark seams & rivets relative to surrounding alloy plate)
+    const localDrop = blur[i] > l ? blur[i] - l : 0;
+    const valleyLine = smoothstep01(0.04, 0.19, localDrop) * (1 - smoothstep01(0.62, 0.88, l));
+
+    const groove = Math.min(1, Math.max(deepBlack, darkInk, valleyLine));
+    const hVal = 1 - groove;
+    height[i] = hVal;
+    specMask[i] = Math.round(hVal * 255);
+  }
+
+  // 4. 3x3 tent smoothing on height so engraved groove bevels slope smoothly
+  const smoothHeight = tmp;
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? (y - 1) * w : 0;
+    const y0 = y * w;
+    const yp = y + 1 < h ? (y + 1) * w : (h - 1) * w;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x + 1 < w ? x + 1 : w - 1;
+      smoothHeight[y0 + x] =
+        (height[ym + xm] + height[ym + x] * 2 + height[ym + xp] +
+          height[y0 + xm] * 2 + height[y0 + x] * 4 + height[y0 + xp] * 2 +
+          height[yp + xm] + height[yp + x] * 2 + height[yp + xp]) * (1 / 16);
+    }
+  }
+
+  // 5. Sobel normal gradient + pack RGBA (bumpX, bumpY, height/AO, specMask)
+  const out = new Uint8ClampedArray(n * 4);
+  const slopeStrength = 0.92;
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? (y - 1) * w : 0;
+    const y0 = y * w;
+    const yp = y + 1 < h ? (y + 1) * w : (h - 1) * w;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x + 1 < w ? x + 1 : w - 1;
+
+      const tl = smoothHeight[ym + xm];
+      const t = smoothHeight[ym + x];
+      const tr = smoothHeight[ym + xp];
+      const ml = smoothHeight[y0 + xm];
+      const mr = smoothHeight[y0 + xp];
+      const bl = smoothHeight[yp + xm];
+      const b = smoothHeight[yp + x];
+      const br = smoothHeight[yp + xp];
+
+      // Positive dH/dx means surface rises to the right -> normal tilts left (-x)
+      const dHdx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+      const dHdy = (bl + 2 * b + br) - (tl + 2 * t + tr);
+      const nx = Math.max(-1, Math.min(1, -dHdx * slopeStrength));
+      const ny = Math.max(-1, Math.min(1, -dHdy * slopeStrength));
+
+      const i = y0 + x;
+      const o = i * 4;
+      out[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      out[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      out[o + 2] = Math.round(smoothHeight[i] * 255);
+      out[o + 3] = specMask[i];
+    }
+  }
+
+  return new ImageData(out, w, h);
+}
+
+// ============================================================================
+// SHARED CROSS-CONTEXT CPU ATLAS CACHE & IDLE PRE-WARMING QUEUE
+// ============================================================================
+interface CpuAtlasAssets {
+  albedo: HTMLCanvasElement;
+  mask: HTMLCanvasElement;
+}
+
+const HERO_ATLAS_IDS = new Set<number>([
+  ShipType.COBRA3,
+  ShipType.COBRA3_LONE,
+  ShipType.CORIOLIS,
+  ShipType.DODEC,
+  ShipType.VIPER,
+  ShipType.SIDEWINDER,
+  ShipType.PYTHON,
+  ShipType.PYTHON_LONE,
+  ShipType.THARGOID,
+  ShipType.THARGLET,
+  ShipType.ASP2,
+  ShipType.FER_DE_LANCE,
+  ShipType.CONSTRICTOR,
+  ShipType.COUGAR,
+]);
+
+const PREWARM_PRIORITY: number[] = [
+  ShipType.COBRA3,
+  ShipType.CORIOLIS,
+  ShipType.DODEC,
+  ShipType.VIPER,
+  ShipType.THARGOID,
+  ShipType.PYTHON,
+  ShipType.SIDEWINDER,
+  ShipType.COBRA3_LONE,
+  ShipType.PYTHON_LONE,
+  ShipType.THARGLET,
+  ShipType.MISSILE,
+  ShipType.CARGO,
+  ShipType.ASP2,
+  ShipType.FER_DE_LANCE,
+  ShipType.CONSTRICTOR,
+  ShipType.COUGAR,
+];
+
+const MASK_SIZE = 512;
+const sharedCpuCache = new Map<number, CpuAtlasAssets>();
+const sharedInFlight = new Map<number, Promise<CpuAtlasAssets | null>>();
+let prewarmStarted = false;
+
+function rasterizeShipAssets(shipId: number): Promise<CpuAtlasAssets | null> {
+  const cached = sharedCpuCache.get(shipId);
+  if (cached) return Promise.resolve(cached);
+
+  const existing = sharedInFlight.get(shipId);
+  if (existing) return existing;
+
+  const model = SHIP_MODELS_3D[shipId];
+  if (!model) return Promise.resolve(null);
+
+  const promise = new Promise<CpuAtlasAssets | null>((resolve) => {
+    const svgStr = buildShipAtlasSvg(shipId, model);
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const albedoSize = HERO_ATLAS_IDS.has(shipId) ? 1024 : 512;
+
+      const albedo = document.createElement('canvas');
+      albedo.width = albedoSize;
+      albedo.height = albedoSize;
+      const aCtx = albedo.getContext('2d');
+      if (!aCtx) {
+        sharedInFlight.delete(shipId);
+        resolve(null);
+        return;
+      }
+      aCtx.drawImage(img, 0, 0, albedoSize, albedoSize);
+
+      const mask = document.createElement('canvas');
+      mask.width = MASK_SIZE;
+      mask.height = MASK_SIZE;
+      const mCtx = mask.getContext('2d');
+      if (!mCtx) {
+        sharedInFlight.delete(shipId);
+        resolve(null);
+        return;
+      }
+      mCtx.drawImage(albedo, 0, 0, MASK_SIZE, MASK_SIZE);
+
+      try {
+        const srcData = mCtx.getImageData(0, 0, MASK_SIZE, MASK_SIZE);
+        const matData = buildHullMaterialMap(srcData);
+        mCtx.putImageData(matData, 0, 0);
+      } catch {
+        // Leave neutral fallback mask if readback fails
+        mCtx.fillStyle = 'rgba(128,128,255,1)';
+        mCtx.fillRect(0, 0, MASK_SIZE, MASK_SIZE);
+      }
+
+      const assets: CpuAtlasAssets = { albedo, mask };
+      sharedCpuCache.set(shipId, assets);
+      sharedInFlight.delete(shipId);
+      resolve(assets);
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      sharedInFlight.delete(shipId);
+      resolve(null);
+    };
+
+    img.src = url;
+  });
+
+  sharedInFlight.set(shipId, promise);
+  return promise;
+}
+
+export function prewarmShipAtlases(): void {
+  if (prewarmStarted || typeof document === 'undefined') return;
+  prewarmStarted = true;
+
+  const seen = new Set<number>();
+  const queue: number[] = [];
+  for (const id of PREWARM_PRIORITY) {
+    if (SHIP_MODELS_3D[id] && !seen.has(id)) {
+      seen.add(id);
+      queue.push(id);
+    }
+  }
+  for (const key of Object.keys(SHIP_MODELS_3D)) {
+    const id = Number(key);
+    if (!seen.has(id)) {
+      seen.add(id);
+      queue.push(id);
+    }
+  }
+
+  let idx = 0;
+  const scheduleNext = (cb: () => void) => {
+    const win = window as Window & {
+      requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(cb, { timeout: 250 });
+    } else {
+      window.setTimeout(cb, 24);
+    }
+  };
+
+  const step = () => {
+    while (idx < queue.length) {
+      const id = queue[idx++];
+      if (!sharedCpuCache.has(id) && !sharedInFlight.has(id)) {
+        void rasterizeShipAssets(id).then(() => {
+          if (idx < queue.length) scheduleNext(step);
+        });
+        return;
+      }
+    }
+  };
+
+  scheduleNext(step);
+}
+
+// ============================================================================
+// PER-CONTEXT WEBGL2 TEXTURE CACHE (SYNCHRONOUS UPLOAD FROM SHARED CPU CACHE)
+// ============================================================================
+interface AtlasEntry {
+  texture: WebGLTexture;
+  maskTexture: WebGLTexture;
+}
+
 export class ShipTextureAtlasCache {
-  private textures = new Map<number, WebGLTexture>();
+  private entries = new Map<number, AtlasEntry>();
   private loading = new Set<number>();
   private fallbackTex: WebGLTexture;
+  private fallbackMaskTex: WebGLTexture;
   private disposed = false;
   private maxAniso = 1;
   private anisoExt: EXT_texture_filter_anisotropic | null = null;
@@ -1041,7 +1395,17 @@ export class ShipTextureAtlasCache {
       this.maxAniso = Math.min(8, gl.getParameter(this.anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1);
     }
 
-    // 1x1 white fallback texture used until a ship's SVG atlas finishes rasterizing (~5-15ms)
+    // 1x1 white fallback albedo texture used only before a ship's atlas is pre-warmed
+    this.fallbackTex = this.createFallbackTex(255, 255, 255, 255);
+    // 1x1 neutral material mask fallback: flat normal (128,128), full height (255), full specular (255)
+    this.fallbackMaskTex = this.createFallbackTex(128, 128, 255, 255);
+
+    // Begin idle background pre-warming of hero ships & stations immediately on startup
+    prewarmShipAtlases();
+  }
+
+  private createFallbackTex(r: number, g: number, b: number, a: number): WebGLTexture {
+    const gl = this.gl;
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(
@@ -1053,81 +1417,97 @@ export class ShipTextureAtlasCache {
       0,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      new Uint8Array([255, 255, 255, 255])
+      new Uint8Array([r, g, b, a])
     );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    this.fallbackTex = tex;
+    return tex;
   }
 
-  // Returns { texture, ready }: if not ready yet, kicks off async SVG -> Canvas -> WebGL2 upload
-  get(shipId: number): { texture: WebGLTexture; ready: boolean } {
-    const existing = this.textures.get(shipId);
-    if (existing) return { texture: existing, ready: true };
+  private uploadCanvasTex(canvas: HTMLCanvasElement): WebGLTexture | null {
+    const gl = this.gl;
+    const tex = gl.createTexture();
+    if (!tex) return null;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (this.anisoExt && this.maxAniso > 1) {
+      gl.texParameterf(gl.TEXTURE_2D, this.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  }
 
-    if (!this.loading.has(shipId)) {
-      const model = SHIP_MODELS_3D[shipId];
-      if (model) {
-        this.loading.add(shipId);
-        this.rasterizeSvgAsync(shipId, model);
+  private uploadEntry(shipId: number, assets: CpuAtlasAssets): AtlasEntry | null {
+    if (this.disposed) return null;
+    const existing = this.entries.get(shipId);
+    if (existing) return existing;
+
+    const texture = this.uploadCanvasTex(assets.albedo);
+    if (!texture) return null;
+    const maskTexture = this.uploadCanvasTex(assets.mask);
+    if (!maskTexture) {
+      this.gl.deleteTexture(texture);
+      return null;
+    }
+
+    const entry: AtlasEntry = { texture, maskTexture };
+    this.entries.set(shipId, entry);
+    return entry;
+  }
+
+  prefetch(shipId: number): void {
+    if (this.disposed || this.entries.has(shipId) || this.loading.has(shipId)) return;
+    const cached = sharedCpuCache.get(shipId);
+    if (cached) {
+      this.uploadEntry(shipId, cached);
+      return;
+    }
+    this.loading.add(shipId);
+    void rasterizeShipAssets(shipId).then((assets) => {
+      this.loading.delete(shipId);
+      if (assets && !this.disposed) {
+        this.uploadEntry(shipId, assets);
+      }
+    });
+  }
+
+  // Returns { texture, maskTexture, ready }:
+  // If already uploaded OR already in the shared pre-warmed CPU cache, returns ready=true on frame 1!
+  get(shipId: number): { texture: WebGLTexture; maskTexture: WebGLTexture; ready: boolean } {
+    const existing = this.entries.get(shipId);
+    if (existing) {
+      return { texture: existing.texture, maskTexture: existing.maskTexture, ready: true };
+    }
+
+    const cpuReady = sharedCpuCache.get(shipId);
+    if (cpuReady) {
+      const uploaded = this.uploadEntry(shipId, cpuReady);
+      if (uploaded) {
+        return { texture: uploaded.texture, maskTexture: uploaded.maskTexture, ready: true };
       }
     }
-    return { texture: this.fallbackTex, ready: false };
-  }
 
-  private rasterizeSvgAsync(shipId: number, model: ShipModel3D): void {
-    const svgStr = buildShipAtlasSvg(shipId, model);
-    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      if (this.disposed) return;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 1024;
-      canvas.height = 1024;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0, 1024, 1024);
-
-      const gl = this.gl;
-      const tex = gl.createTexture();
-      if (!tex) return;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      if (this.anisoExt && this.maxAniso > 1) {
-        gl.texParameterf(gl.TEXTURE_2D, this.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
-      }
-      gl.bindTexture(gl.TEXTURE_2D, null);
-
-      this.textures.set(shipId, tex);
-      this.loading.delete(shipId);
-    };
-
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      this.loading.delete(shipId);
-    };
-
-    img.src = url;
+    this.prefetch(shipId);
+    return { texture: this.fallbackTex, maskTexture: this.fallbackMaskTex, ready: false };
   }
 
   dispose(): void {
     this.disposed = true;
-    for (const tex of this.textures.values()) {
-      this.gl.deleteTexture(tex);
+    for (const entry of this.entries.values()) {
+      this.gl.deleteTexture(entry.texture);
+      this.gl.deleteTexture(entry.maskTexture);
     }
-    this.textures.clear();
+    this.entries.clear();
     this.loading.clear();
     this.gl.deleteTexture(this.fallbackTex);
+    this.gl.deleteTexture(this.fallbackMaskTex);
   }
 }

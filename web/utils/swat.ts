@@ -395,9 +395,13 @@ export function random_encounter(universe: UniverseObject[], docked: boolean, _c
     const type = ShipType.COBRA3 + (rand255() & 3);
     const un = create_other_ship(type, universe);
     if (un !== -1) {
+      const rnd = rand255();
+      universe[un].rotmat[0].x = -1.0;
       universe[un].rotmat[2].z = -1.0;
-      universe[un].velocity = (rand255() & 31) | 16;
-      universe[un].bravery = rand255() / 2;
+      universe[un].rotz = rand255() & 7;
+      universe[un].velocity = (rnd & 31) | 16;
+      universe[un].bravery = rnd / 2;
+      if (rnd & 1) universe[un].flags |= FLG_HAS_ECM;
     }
     return;
   }

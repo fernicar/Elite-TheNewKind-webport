@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useGame } from '../context/GameContext';
 import { SHIP_MODELS_3D, ShipModel3D } from '../data/shipModels3D';
 import { Screen, ShipType, Vector3 } from '../types';
-import { SHIP_VERT, SHIP_FRAG, LINE_VERT, LINE_FRAG } from '../utils/webgl2/shaders';
+import { SHIP_VERT, SHIP_FRAG, LINE_VERT, LINE_FRAG, POINT_VERT, POINT_FRAG } from '../utils/webgl2/shaders';
 import {
   ShipGeometryCache,
+  SHIP_THRUSTER_CONES,
+  STATION_BEACONS,
   findMainHullVertices,
   FLOATING_NORMAL_OFFSET,
 } from '../utils/webgl2/shipGeometry';
@@ -451,6 +453,7 @@ export const ModelViewer = () => {
 
     const shipProg = createProgram(gl, SHIP_VERT, SHIP_FRAG);
     const lineProg = createProgram(gl, LINE_VERT, LINE_FRAG);
+    const pointProg = createProgram(gl, POINT_VERT, POINT_FRAG);
     const cache = new ShipGeometryCache(gl);
     const atlasCache = new ShipTextureAtlasCache(gl);
 
@@ -463,11 +466,17 @@ export const ModelViewer = () => {
       uFlatMode: gl.getUniformLocation(shipProg, 'uFlatMode'),
       uTime: gl.getUniformLocation(shipProg, 'uTime'),
       uAtlas: gl.getUniformLocation(shipProg, 'uAtlas'),
+      uAtlasMask: gl.getUniformLocation(shipProg, 'uAtlasMask'),
       uUseAtlas: gl.getUniformLocation(shipProg, 'uUseAtlas'),
     };
     const uLine = {
       uTransform: gl.getUniformLocation(lineProg, 'uTransform'),
       uDepthBias: gl.getUniformLocation(lineProg, 'uDepthBias'),
+    };
+    const uPoint = {
+      uProj: gl.getUniformLocation(pointProg, 'uProj'),
+      uPixelRatio: gl.getUniformLocation(pointProg, 'uPixelRatio'),
+      uSoftGlow: gl.getUniformLocation(pointProg, 'uSoftGlow'),
     };
 
     // Dynamic highlight VAO for selected surface fill + outline (x,y,z, r,g,b,a)
@@ -480,9 +489,23 @@ export const ModelViewer = () => {
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 7 * 4, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 7 * 4, 3 * 4);
+
+    // Dynamic glare VAO for thruster lamp-post halos & blinking station beacons (x,y,z, r,g,b,a, size)
+    const glareVao = gl.createVertexArray()!;
+    gl.bindVertexArray(glareVao);
+    const glareVbo = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, glareVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, 64 * 8 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 8 * 4, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 8 * 4, 3 * 4);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 8 * 4, 7 * 4);
     gl.bindVertexArray(null);
 
     const hlBuf = new Float32Array(256 * 7);
+    const glareBuf = new Float32Array(64 * 8);
 
     let backingW = 375;
     let backingH = 260;
@@ -584,9 +607,16 @@ export const ModelViewer = () => {
         gl.drawArrays(gl.LINES, 0, mesh.wireVertexCount);
       } else {
         const atlas = atlasCache.get(curId);
+        const curListIdx = SHIP_IDS.indexOf(curId);
+        if (curListIdx >= 0) {
+          atlasCache.prefetch(SHIP_IDS[(curListIdx + 1) % SHIP_IDS.length]);
+          atlasCache.prefetch(SHIP_IDS[(curListIdx - 1 + SHIP_IDS.length) % SHIP_IDS.length]);
+        }
         gl.useProgram(shipProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, atlas.maskTexture);
         gl.uniformMatrix4fv(uShip.uProj, false, proj);
         gl.uniformMatrix3fv(uShip.uModelRot, false, rotMat3);
         gl.uniform3f(uShip.uModelPos, 0, 0, dist);
@@ -595,6 +625,7 @@ export const ModelViewer = () => {
         gl.uniform1i(uShip.uFlatMode, mode === 'FLAT' ? 1 : 0);
         gl.uniform1f(uShip.uTime, nowMs * 0.001);
         gl.uniform1i(uShip.uAtlas, 0);
+        gl.uniform1i(uShip.uAtlasMask, 1);
         gl.uniform1i(uShip.uUseAtlas, showDecalsRef.current && atlas.ready ? 1 : 0);
         gl.bindVertexArray(mesh.solidVao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
@@ -613,6 +644,91 @@ export const ModelViewer = () => {
           gl.uniform1f(uLine.uDepthBias, 0.00015);
           gl.bindVertexArray(mesh.detailLineVao);
           gl.drawArrays(gl.LINES, 0, mesh.detailLineVertexCount);
+        }
+
+        // Depth-tested additive lamp-post glare for thrusters & blinking station beacons
+        const timeSec = nowMs * 0.001;
+        const maxGlarePx = Math.min(backingW, backingH) * 0.45;
+        let gc = 0;
+
+        const pushHexGlare = (
+          x: number, y: number, z: number,
+          hex: string, a: number, sizePx: number
+        ) => {
+          if (z <= NEAR_PLANE || gc >= 64) return;
+          const o = gc * 8;
+          glareBuf[o] = x;
+          glareBuf[o + 1] = y;
+          glareBuf[o + 2] = z;
+          glareBuf[o + 3] = parseInt(hex.slice(1, 3), 16) / 255;
+          glareBuf[o + 4] = parseInt(hex.slice(3, 5), 16) / 255;
+          glareBuf[o + 5] = parseInt(hex.slice(5, 7), 16) / 255;
+          glareBuf[o + 6] = a;
+          glareBuf[o + 7] = sizePx;
+          gc++;
+        };
+
+        const cones = SHIP_THRUSTER_CONES[curId];
+        if (cones) {
+          for (let ci = 0; ci < cones.length; ci++) {
+            const c = cones[ci];
+            const wdx = c.dx * cols[0].x + c.dy * cols[1].x + c.dz * cols[2].x;
+            const wdy = c.dx * cols[0].y + c.dy * cols[1].y + c.dz * cols[2].y;
+            const wdz = c.dx * cols[0].z + c.dy * cols[1].z + c.dz * cols[2].z;
+            const mx = c.cx + c.dx * (c.bellLen + c.plumeLen * 0.28);
+            const my = c.cy + c.dy * (c.bellLen + c.plumeLen * 0.28);
+            const mz = c.cz + c.dz * (c.bellLen + c.plumeLen * 0.28);
+            const wx = mx * cols[0].x + my * cols[1].x + mz * cols[2].x;
+            const wy = mx * cols[0].y + my * cols[1].y + mz * cols[2].y;
+            const wz = mx * cols[0].z + my * cols[1].z + mz * cols[2].z + dist;
+            const distCam = Math.hypot(wx, wy, wz);
+            const dirLen = Math.hypot(wdx, wdy, wdz) || 1;
+            const facing = distCam > 1e-3 ? (-wx * wdx - wy * wdy - wz * wdz) / (distCam * dirLen) : 0;
+            const vis = Math.max(0, Math.min(1, (facing + 0.25) / 0.55));
+            if (vis > 0.02 && wz > NEAR_PLANE) {
+              const flick = 0.84 + 0.14 * Math.sin(timeSec * 29.0 + ci * 2.1) + 0.08 * Math.sin(timeSec * 43.0 - ci * 1.3);
+              const sizePx = Math.max(8, Math.min(maxGlarePx, ((c.rx * 6.8 * fov) / wz) * flick));
+              pushHexGlare(wx, wy, wz, c.flameColor, vis * (0.72 + 0.24 * flick), sizePx);
+            }
+          }
+        }
+
+        const beacons = STATION_BEACONS[curId];
+        if (beacons) {
+          for (let bi = 0; bi < beacons.length; bi++) {
+            const b = beacons[bi];
+            const phase = timeSec * b.rate * Math.PI * 2 + b.phase;
+            const s = 0.5 + 0.5 * Math.sin(phase);
+            let lum = 1.0;
+            if (b.mode === 'BLINK') lum = s > 0.45 ? 1.0 : 0.14;
+            else if (b.mode === 'STROBE') lum = Math.pow(s, 8.0) * 1.15 + 0.08;
+            else lum = 0.25 + 0.75 * s;
+
+            const wx = b.x * cols[0].x + b.y * cols[1].x + b.z * cols[2].x;
+            const wy = b.x * cols[0].y + b.y * cols[1].y + b.z * cols[2].y;
+            const wz = b.x * cols[0].z + b.y * cols[1].z + b.z * cols[2].z + dist;
+            if (wz > NEAR_PLANE) {
+              const sizePx = Math.max(6, Math.min(maxGlarePx * 0.6, ((b.size * 4.2 * (0.7 + 0.45 * lum)) * fov) / wz));
+              pushHexGlare(wx, wy, wz, b.color, Math.min(1.0, lum), sizePx);
+            }
+          }
+        }
+
+        if (gc > 0) {
+          gl.enable(gl.DEPTH_TEST);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          gl.depthMask(false);
+          gl.useProgram(pointProg);
+          gl.uniformMatrix4fv(uPoint.uProj, false, proj);
+          gl.uniform1f(uPoint.uPixelRatio, 1.0);
+          gl.uniform1i(uPoint.uSoftGlow, 2);
+          gl.bindVertexArray(glareVao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, glareVbo);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, glareBuf.subarray(0, gc * 8));
+          gl.drawArrays(gl.POINTS, 0, gc);
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
         }
       }
 
@@ -766,8 +882,11 @@ export const ModelViewer = () => {
       atlasCache.dispose();
       gl.deleteProgram(shipProg);
       gl.deleteProgram(lineProg);
+      gl.deleteProgram(pointProg);
       gl.deleteVertexArray(hlVao);
       gl.deleteBuffer(hlVbo);
+      gl.deleteVertexArray(glareVao);
+      gl.deleteBuffer(glareVbo);
     };
   }, [antiAliasEnabled]);
 

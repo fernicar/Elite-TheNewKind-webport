@@ -113,7 +113,7 @@ export function findMainHullVertices(model: ShipModel3D): Set<number> {
 // ============================================================================
 // 3D THRUSTER NOZZLE BELL & GLOWING PLASMA CONE SPECIFICATIONS
 // ============================================================================
-interface ThrusterConeSpec {
+export interface ThrusterConeSpec {
   cx: number;
   cy: number;
   cz: number;
@@ -128,9 +128,20 @@ interface ThrusterConeSpec {
   flameColor: string;
 }
 
+export interface StationBeaconSpec {
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+  size: number;
+  mode: 'BLINK' | 'STROBE' | 'PULSE';
+  rate: number;  // cycles per second
+  phase: number; // phase offset in radians
+}
+
 // Curated 3D engine thruster cone placements for ALL propelled spacecraft
 // (replaces flat patches with physical 3D nozzles + adds real cones to ships that lacked them!)
-const SHIP_THRUSTER_CONES: Record<number, ThrusterConeSpec[]> = {
+export const SHIP_THRUSTER_CONES: Record<number, ThrusterConeSpec[]> = {
   // #1 Missile — single rear rocket motor
   [ShipType.MISSILE]: [
     { cx: 0, cy: 0, cz: -44, dx: 0, dy: 0, dz: -1, rx: 6.2, ry: 6.2, bellLen: 7, plumeLen: 13, flameColor: '#ff5c1c' },
@@ -254,8 +265,60 @@ const SHIP_THRUSTER_CONES: Record<number, ThrusterConeSpec[]> = {
   ],
 };
 
+export function has3dThrusterCones(typeId: number): boolean {
+  return Boolean(SHIP_THRUSTER_CONES[typeId]?.length);
+}
+
+// Emissive blinking navigation & docking-bay approach beacons for Coriolis (#2) & Dodec (#33)
+export const STATION_BEACONS: Record<number, StationBeaconSpec[]> = {
+  [ShipType.CORIOLIS]: [
+    // Docking slot approach alignment beacons (+Z face at z=160)
+    { x: -54, y: 0, z: 164, color: '#ff3b30', size: 16, mode: 'BLINK', rate: 1.15, phase: 0.0 },
+    { x: 54, y: 0, z: 164, color: '#32ff7e', size: 16, mode: 'BLINK', rate: 1.15, phase: Math.PI },
+    { x: 0, y: 34, z: 164, color: '#ffd233', size: 13, mode: 'PULSE', rate: 1.8, phase: 0.0 },
+    { x: 0, y: -34, z: 164, color: '#ffd233', size: 13, mode: 'PULSE', rate: 1.8, phase: Math.PI * 0.5 },
+    // 4 docking-face corner strobe beacons
+    { x: 0, y: 154, z: 164, color: '#ffaa33', size: 15, mode: 'STROBE', rate: 0.85, phase: 0.0 },
+    { x: 154, y: 0, z: 164, color: '#fff2cc', size: 15, mode: 'STROBE', rate: 0.85, phase: 1.57 },
+    { x: 0, y: -154, z: 164, color: '#ffaa33', size: 15, mode: 'STROBE', rate: 0.85, phase: 3.14 },
+    { x: -154, y: 0, z: 164, color: '#fff2cc', size: 15, mode: 'STROBE', rate: 0.85, phase: 4.71 },
+    // Equatorial hull aviation strobes
+    { x: 164, y: 164, z: 0, color: '#ff4238', size: 14, mode: 'STROBE', rate: 0.7, phase: 0.4 },
+    { x: -164, y: 164, z: 0, color: '#40f0ff', size: 14, mode: 'STROBE', rate: 0.7, phase: 2.0 },
+    { x: -164, y: -164, z: 0, color: '#ff4238', size: 14, mode: 'STROBE', rate: 0.7, phase: 3.6 },
+    { x: 164, y: -164, z: 0, color: '#40f0ff', size: 14, mode: 'STROBE', rate: 0.7, phase: 5.2 },
+    // Aft corner pulsing markers
+    { x: 0, y: 154, z: -164, color: '#ffd233', size: 12, mode: 'PULSE', rate: 0.9, phase: 0.2 },
+    { x: 0, y: -154, z: -164, color: '#ffd233', size: 12, mode: 'PULSE', rate: 0.9, phase: 3.3 },
+    { x: 154, y: 0, z: -164, color: '#32ff7e', size: 12, mode: 'BLINK', rate: 0.9, phase: 1.5 },
+    { x: -154, y: 0, z: -164, color: '#ff3b30', size: 12, mode: 'BLINK', rate: 0.9, phase: 4.7 },
+  ],
+  [ShipType.DODEC]: [
+    // Docking slot approach alignment beacons (+Z face at z=196)
+    { x: -58, y: 0, z: 200, color: '#ff3b30', size: 17, mode: 'BLINK', rate: 1.2, phase: 0.0 },
+    { x: 58, y: 0, z: 200, color: '#32ff7e', size: 17, mode: 'BLINK', rate: 1.2, phase: Math.PI },
+    { x: 0, y: 38, z: 200, color: '#ffd233', size: 14, mode: 'PULSE', rate: 1.9, phase: 0.0 },
+    { x: 0, y: -38, z: 200, color: '#ffd233', size: 14, mode: 'PULSE', rate: 1.9, phase: Math.PI * 0.5 },
+    // 5 front pentagon vertex chase strobes
+    { x: -150, y: 0, z: 200, color: '#ffd233', size: 15, mode: 'STROBE', rate: 0.9, phase: 0.0 },
+    { x: -46, y: 143, z: 200, color: '#e8f6ff', size: 15, mode: 'STROBE', rate: 0.9, phase: 1.26 },
+    { x: 121, y: 88, z: 200, color: '#ffd233', size: 15, mode: 'STROBE', rate: 0.9, phase: 2.51 },
+    { x: 121, y: -88, z: 200, color: '#e8f6ff', size: 15, mode: 'STROBE', rate: 0.9, phase: 3.77 },
+    { x: -46, y: -143, z: 200, color: '#ffd233', size: 15, mode: 'STROBE', rate: 0.9, phase: 5.03 },
+    // 5 equatorial outer navigation beacons
+    { x: -247, y: 0, z: 46, color: '#ff4238', size: 15, mode: 'STROBE', rate: 0.65, phase: 0.2 },
+    { x: -76, y: 235, z: 46, color: '#40f0ff', size: 15, mode: 'STROBE', rate: 0.65, phase: 1.5 },
+    { x: 200, y: 146, z: 46, color: '#32ff7e', size: 15, mode: 'STROBE', rate: 0.65, phase: 2.8 },
+    { x: 200, y: -146, z: 46, color: '#ff4238', size: 15, mode: 'STROBE', rate: 0.65, phase: 4.1 },
+    { x: -76, y: -235, z: 46, color: '#40f0ff', size: 15, mode: 'STROBE', rate: 0.65, phase: 5.4 },
+  ],
+};
+
 // Appends a 10-sided 3D tapered metallic nozzle bell + recessed glowing core + glowing exhaust plume cone
-// UV sentinel (-1, -1) tells SHIP_FRAG to shade using pure vertex color + material lighting (bypassing hull SVG)
+// UV sentinel (-1, axialT) bypasses the hull SVG atlas and drives plasma turbulence + apex flicker in shaders:
+//   uv.y = 0.0 -> recessed engine throat core disc (no wobble)
+//   uv.y = 0.45 -> exhaust plume base ring
+//   uv.y = 1.0 -> exhaust plume apex tip (ripples & pulses along flame axis!)
 function appendThrusterCone(target: number[], spec: ThrusterConeSpec): void {
   const SEGMENTS = 10;
   const [dx, dy, dz] = normalizeVec3(spec.dx, spec.dy, spec.dz);
@@ -290,9 +353,10 @@ function appendThrusterCone(target: number[], spec: ThrusterConeSpec): void {
     px: number, py: number, pz: number,
     nx: number, ny: number, nz: number,
     r: number, g: number, b: number,
-    matId: number
+    matId: number,
+    flameT = -1.0
   ) => {
-    target.push(px, py, pz, nx, ny, nz, r, g, b, matId, -1.0, -1.0);
+    target.push(px, py, pz, nx, ny, nz, r, g, b, matId, -1.0, flameT);
   };
 
   const ringPoint = (theta: number, scale: number, axialOffset: number): [number, number, number] => {
@@ -365,15 +429,15 @@ function appendThrusterCone(target: number[], spec: ThrusterConeSpec): void {
     pushVert(in0[0], in0[1], in0[2], dx, dy, dz, bellR0, bellG0, bellB0, 0.0);
 
     // 3. Recessed incandescent plasma engine core disc facing +D (Core, IN0, IN1)
-    pushVert(coreCenter[0], coreCenter[1], coreCenter[2], dx, dy, dz, 1.0, 0.96, 0.78, 2.0);
-    pushVert(in0[0], in0[1], in0[2], dx, dy, dz, fr, fg, fb, 2.0);
-    pushVert(in1[0], in1[1], in1[2], dx, dy, dz, fr, fg, fb, 2.0);
+    pushVert(coreCenter[0], coreCenter[1], coreCenter[2], dx, dy, dz, 1.0, 0.96, 0.78, 2.0, 0.0);
+    pushVert(in0[0], in0[1], in0[2], dx, dy, dz, fr, fg, fb, 2.0, 0.25);
+    pushVert(in1[0], in1[1], in1[2], dx, dy, dz, fr, fg, fb, 2.0, 0.25);
 
     // 4. Protruding glowing 3D exhaust plume cone (PL0, PL1, Apex)
     const [pnx, pny, pnz] = radialNormal(aMid, 0.35);
-    pushVert(pl0[0], pl0[1], pl0[2], pnx, pny, pnz, fr, fg, fb, 2.0);
-    pushVert(pl1[0], pl1[1], pl1[2], pnx, pny, pnz, fr, fg, fb, 2.0);
-    pushVert(plumeApex[0], plumeApex[1], plumeApex[2], dx, dy, dz, 1.0, 0.92, 0.62, 2.0);
+    pushVert(pl0[0], pl0[1], pl0[2], pnx, pny, pnz, fr, fg, fb, 2.0, 0.45);
+    pushVert(pl1[0], pl1[1], pl1[2], pnx, pny, pnz, fr, fg, fb, 2.0, 0.45);
+    pushVert(plumeApex[0], plumeApex[1], plumeApex[2], dx, dy, dz, 1.0, 0.92, 0.62, 2.0, 1.0);
   }
 }
 
@@ -459,6 +523,14 @@ function buildMeshForModel(gl: WebGL2RenderingContext, typeId: number, model: Sh
     // A polygon is "floating" if none of its vertices attach to the main hull component
     const isFloating = !hullVerts.has(pts[0]);
 
+    // Ships with real 3D thruster cones drop redundant floating flat THRUSTER patches
+    // (e.g., Cobra MkIII faces 13..16), and render attached stern THRUSTER faces as dark
+    // gunmetal mounting bulkheads so hulls stay watertight without glowing orange walls.
+    const has3dCones = has3dThrusterCones(typeId);
+    if (has3dCones && face.material === 'THRUSTER' && isFloating) {
+      continue;
+    }
+
     // Exact outward normal & unified per-face atlas UVs (overlapped faces for Coriolis/Dodec, 4-view for ships)
     const [nx, ny, nz] = getFaceUnitNormal(model, face);
     const { uvs } = computeFaceAtlasUVs(typeId, model, face, bounds);
@@ -467,7 +539,11 @@ function buildMeshForModel(gl: WebGL2RenderingContext, typeId: number, model: Sh
     const ox = isFloating ? nx * FLOATING_NORMAL_OFFSET : 0;
     const oy = isFloating ? ny * FLOATING_NORMAL_OFFSET : 0;
     const oz = isFloating ? nz * FLOATING_NORMAL_OFFSET : 0;
-    const matId = materialToId(face.material);
+    const isConvertedMount = has3dCones && face.material === 'THRUSTER';
+    const matId = isConvertedMount ? 0.0 : materialToId(face.material);
+    const vr = isConvertedMount ? 0.20 : r;
+    const vg = isConvertedMount ? 0.24 : g;
+    const vb = isConvertedMount ? 0.30 : b;
 
     // Fan-triangulate convex Elite face (0, k, k+1) preserving authentic CW winding
     const p0 = model.points[pts[0]];
@@ -483,9 +559,9 @@ function buildMeshForModel(gl: WebGL2RenderingContext, typeId: number, model: Sh
       const [u2, v2] = uvs[k + 1];
 
       target.push(
-        p0[0] + ox, p0[1] + oy, p0[2] + oz, nx, ny, nz, r, g, b, matId, u0, v0,
-        p1[0] + ox, p1[1] + oy, p1[2] + oz, nx, ny, nz, r, g, b, matId, u1, v1,
-        p2[0] + ox, p2[1] + oy, p2[2] + oz, nx, ny, nz, r, g, b, matId, u2, v2
+        p0[0] + ox, p0[1] + oy, p0[2] + oz, nx, ny, nz, vr, vg, vb, matId, u0, v0,
+        p1[0] + ox, p1[1] + oy, p1[2] + oz, nx, ny, nz, vr, vg, vb, matId, u1, v1,
+        p2[0] + ox, p2[1] + oy, p2[2] + oz, nx, ny, nz, vr, vg, vb, matId, u2, v2
       );
     }
   }

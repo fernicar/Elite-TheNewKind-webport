@@ -22,7 +22,11 @@ import {
   POINT_VERT, POINT_FRAG,
   QUAD_VERT, PLANET_FRAG, SUN_FRAG
 } from './shaders';
-import { ShipGeometryCache } from './shipGeometry';
+import {
+  ShipGeometryCache,
+  SHIP_THRUSTER_CONES,
+  STATION_BEACONS,
+} from './shipGeometry';
 import { ShipTextureAtlasCache } from './shipSvgAtlas';
 
 export interface RenderFrameParams {
@@ -178,6 +182,7 @@ export class WebGL2Renderer {
       uFlatMode: gl.getUniformLocation(this.shipProg, 'uFlatMode'),
       uTime: gl.getUniformLocation(this.shipProg, 'uTime'),
       uAtlas: gl.getUniformLocation(this.shipProg, 'uAtlas'),
+      uAtlasMask: gl.getUniformLocation(this.shipProg, 'uAtlasMask'),
       uUseAtlas: gl.getUniformLocation(this.shipProg, 'uUseAtlas'),
     };
     this.uLine = {
@@ -788,6 +793,44 @@ export class WebGL2Renderer {
 
     const enemyLasers: { start: Vector3; end: Vector3; color: [number, number, number, number] }[] = [];
     const explosions: UniverseObject[] = [];
+    let glareCount = 0;
+    let trailVertCount = 0;
+    const glareBuf = this.dynPointBuf;
+    const trailBuf = this.dynLineBuf;
+    const focalPx = sy * (height * 0.5);
+    const maxGlarePx = Math.min(width, height) * 0.42;
+
+    const pushGlare = (
+      x: number, y: number, z: number,
+      r: number, g: number, b: number, a: number,
+      sizePx: number
+    ) => {
+      if (z <= NEAR_PLANE || glareCount >= 2040) return;
+      const off = glareCount * 8;
+      glareBuf[off] = x;
+      glareBuf[off + 1] = y;
+      glareBuf[off + 2] = z;
+      glareBuf[off + 3] = r;
+      glareBuf[off + 4] = g;
+      glareBuf[off + 5] = b;
+      glareBuf[off + 6] = a;
+      glareBuf[off + 7] = sizePx;
+      glareCount++;
+    };
+
+    const pushTrailSeg = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      r: number, g: number, b: number, a0: number, a1: number
+    ) => {
+      if (trailVertCount >= 2040) return;
+      const off = trailVertCount * 7;
+      trailBuf[off] = ax; trailBuf[off + 1] = ay; trailBuf[off + 2] = az;
+      trailBuf[off + 3] = r; trailBuf[off + 4] = g; trailBuf[off + 5] = b; trailBuf[off + 6] = a0;
+      trailBuf[off + 7] = bx; trailBuf[off + 8] = by; trailBuf[off + 9] = bz;
+      trailBuf[off + 10] = r; trailBuf[off + 11] = g; trailBuf[off + 12] = b; trailBuf[off + 13] = a1;
+      trailVertCount += 2;
+    };
 
     for (let i = 0; i < viewObjects.length; i++) {
       const { obj } = viewObjects[i];
@@ -840,6 +883,8 @@ export class WebGL2Renderer {
         gl.useProgram(this.shipProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, atlas.maskTexture);
         gl.uniformMatrix4fv(this.uShip.uProj, false, proj);
         gl.uniformMatrix3fv(this.uShip.uModelRot, false, rotMat3);
         gl.uniform3f(this.uShip.uModelPos, obj.location.x, obj.location.y, obj.location.z);
@@ -848,6 +893,7 @@ export class WebGL2Renderer {
         gl.uniform1i(this.uShip.uFlatMode, 0);
         gl.uniform1f(this.uShip.uTime, params.timeSec);
         gl.uniform1i(this.uShip.uAtlas, 0);
+        gl.uniform1i(this.uShip.uAtlasMask, 1);
         gl.uniform1i(this.uShip.uUseAtlas, atlas.ready ? 1 : 0);
         gl.bindVertexArray(mesh.solidVao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
@@ -869,6 +915,109 @@ export class WebGL2Renderer {
           gl.uniform1f(this.uLine.uDepthBias, 0.00015);
           gl.bindVertexArray(mesh.detailLineVao);
           gl.drawArrays(gl.LINES, 0, mesh.detailLineVertexCount);
+        }
+      }
+
+      // Queue thruster lamp-post glare, vector exhaust trails & blinking station beacons (solid modes only)
+      if (!isWireframe) {
+        const cones = SHIP_THRUSTER_CONES[obj.type];
+        if (cones) {
+          for (let ci = 0; ci < cones.length; ci++) {
+            const c = cones[ci];
+            const [fr, fg, fb] = hexToRgba(c.flameColor, 1.0);
+            const dx = c.dx;
+            const dy = c.dy;
+            const dz = c.dz;
+            const wdx = dx * m[0].x + dy * m[1].x + dz * m[2].x;
+            const wdy = dx * m[0].y + dy * m[1].y + dz * m[2].y;
+            const wdz = dx * m[0].z + dy * m[1].z + dz * m[2].z;
+
+            // Thruster mouth position (slightly aft of nozzle lip for clean depth-tested lamp-post glare)
+            const mx = c.cx + dx * (c.bellLen + c.plumeLen * 0.28);
+            const my = c.cy + dy * (c.bellLen + c.plumeLen * 0.28);
+            const mz = c.cz + dz * (c.bellLen + c.plumeLen * 0.28);
+            const wx = mx * m[0].x + my * m[1].x + mz * m[2].x + obj.location.x;
+            const wy = mx * m[0].y + my * m[1].y + mz * m[2].y + obj.location.y;
+            const wz = mx * m[0].z + my * m[1].z + mz * m[2].z + obj.location.z;
+
+            const flick =
+              0.82 +
+              0.14 * Math.sin(params.timeSec * 29.0 + ci * 2.1 + obj.location.x * 0.03) +
+              0.08 * Math.sin(params.timeSec * 43.0 - ci * 1.3);
+
+            // Facing factor: bright from rear/side-rear, hidden when looking dead-on at nose
+            const distToCam = Math.hypot(wx, wy, wz);
+            const wDirLen = Math.hypot(wdx, wdy, wdz) || 1;
+            const facing = distToCam > 1e-3 ? (-wx * wdx - wy * wdy - wz * wdz) / (distToCam * wDirLen) : 0;
+            const vis = Math.max(0, Math.min(1, (facing + 0.25) / 0.55));
+
+            if (vis > 0.02 && wz > NEAR_PLANE) {
+              const radiusPx = (c.rx * 6.8 * focalPx) / wz;
+              const sizePx = Math.max(8 * pixelRatio, Math.min(maxGlarePx, radiusPx * flick));
+              pushGlare(wx, wy, wz, fr, fg, fb, vis * (0.72 + 0.24 * flick), sizePx);
+            }
+
+            // Crisp vector exhaust wake trails behind moving ships (or during the Intro parade!)
+            const speedFactor = inFlight
+              ? Math.max(0, Math.min(1.6, obj.velocity / 18))
+              : params.screen === Screen.INTRO_TWO
+              ? 0.55
+              : 0;
+            if (speedFactor > 0.05) {
+              const tipOffset = c.bellLen + c.plumeLen * 0.65;
+              const trailLen = (c.plumeLen * 1.8 + 42 * speedFactor) * (0.85 + 0.18 * flick);
+              const sx0 = c.cx + dx * tipOffset;
+              const sy0 = c.cy + dy * tipOffset;
+              const sz0 = c.cz + dz * tipOffset;
+              const tx = sx0 * m[0].x + sy0 * m[1].x + sz0 * m[2].x + obj.location.x;
+              const ty = sx0 * m[0].y + sy0 * m[1].y + sz0 * m[2].y + obj.location.y;
+              const tz = sx0 * m[0].z + sy0 * m[1].z + sz0 * m[2].z + obj.location.z;
+
+              const ex = tx + wdx * trailLen;
+              const ey = ty + wdy * trailLen;
+              const ez = tz + wdz * trailLen;
+              if (tz > NEAR_PLANE || ez > NEAR_PLANE) {
+                const startZ = Math.max(NEAR_PLANE + 1, tz);
+                const endZ = Math.max(NEAR_PLANE + 1, ez);
+                pushTrailSeg(tx, ty, startZ, ex, ey, endZ, fr, fg, fb, 0.72 * Math.min(1, speedFactor + 0.25), 0.0);
+                // Faint flickering inner white-hot plasma streak
+                const hotLen = trailLen * 0.52;
+                const hx = tx + wdx * hotLen;
+                const hy = ty + wdy * hotLen;
+                const hz = Math.max(NEAR_PLANE + 1, tz + wdz * hotLen);
+                pushTrailSeg(tx, ty, startZ, hx, hy, hz, 1.0, 0.94, 0.76, 0.62 * flick, 0.0);
+              }
+            }
+          }
+        }
+
+        const beacons = STATION_BEACONS[obj.type];
+        if (beacons) {
+          for (let bi = 0; bi < beacons.length; bi++) {
+            const b = beacons[bi];
+            const phase = params.timeSec * b.rate * Math.PI * 2 + b.phase;
+            const s = 0.5 + 0.5 * Math.sin(phase);
+            let lum = 1.0;
+            if (b.mode === 'BLINK') {
+              lum = s > 0.45 ? 1.0 : 0.14;
+            } else if (b.mode === 'STROBE') {
+              lum = Math.pow(s, 8.0) * 1.15 + 0.08;
+            } else {
+              lum = 0.25 + 0.75 * s;
+            }
+
+            const wx = b.x * m[0].x + b.y * m[1].x + b.z * m[2].x + obj.location.x;
+            const wy = b.x * m[0].y + b.y * m[1].y + b.z * m[2].y + obj.location.y;
+            const wz = b.x * m[0].z + b.y * m[1].z + b.z * m[2].z + obj.location.z;
+            if (wz > NEAR_PLANE) {
+              const [br, bg, bb] = hexToRgba(b.color, 1.0);
+              const sizePx = Math.max(
+                5 * pixelRatio,
+                Math.min(maxGlarePx * 0.65, ((b.size * 4.2 * (0.7 + 0.45 * lum)) * focalPx) / wz)
+              );
+              pushGlare(wx, wy, wz, br, bg, bb, Math.min(1.0, lum), sizePx);
+            }
+          }
         }
       }
 
@@ -894,6 +1043,37 @@ export class WebGL2Renderer {
     }
 
     gl.disable(gl.CULL_FACE);
+
+    // Pass 4d: Depth-tested additive vector exhaust trails & optical lamp-post glare / blinking station beacons
+    if (trailVertCount > 0 || glareCount > 0) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+
+      if (trailVertCount > 0) {
+        gl.useProgram(this.lineProg);
+        gl.uniformMatrix4fv(this.uLine.uTransform, false, proj);
+        gl.uniform1f(this.uLine.uDepthBias, 0.0);
+        gl.bindVertexArray(this.dynLineVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.dynLineVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, trailBuf.subarray(0, trailVertCount * 7));
+        gl.drawArrays(gl.LINES, 0, trailVertCount);
+      }
+
+      if (glareCount > 0) {
+        gl.useProgram(this.pointProg);
+        gl.uniformMatrix4fv(this.uPoint.uProj, false, proj);
+        gl.uniform1f(this.uPoint.uPixelRatio, 1.0);
+        gl.uniform1i(this.uPoint.uSoftGlow, 2);
+        gl.bindVertexArray(this.dynPointVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.dynPointVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, glareBuf.subarray(0, glareCount * 8));
+        gl.drawArrays(gl.POINTS, 0, glareCount);
+      }
+
+      gl.depthMask(true);
+    }
 
     // =========================================================================
     // PASS 5: 3D EXPLOSION PARTICLE BURSTS & ENEMY LASER BEAMS

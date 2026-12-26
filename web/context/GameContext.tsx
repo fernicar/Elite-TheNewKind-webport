@@ -1587,20 +1587,33 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         obj.type !== ShipType.ESCAPE_CAPSULE &&
         obj.distance < 12000
       ) {
-        showTimedMessage('MASS LOCKED', 1500);
+        showTimedMessage('MASS LOCKED: SHIP', 1500);
         return;
       }
-      if ((obj.type === ShipType.PLANET || obj.type === ShipType.SUN) && obj.distance < 75001) {
-        showTimedMessage('MASS LOCKED', 1500);
+      if (obj.type === ShipType.PLANET && obj.distance < 75001) {
+        showTimedMessage('MASS LOCKED: PLANET', 1500);
+        return;
+      }
+      if (obj.type === ShipType.SUN && obj.distance < 75001) {
+        showTimedMessage('MASS LOCKED: SUN', 1500);
         return;
       }
     }
 
-    const jump = 1024;
+    let jump = 2048;
+    for (const obj of universeRef.current) {
+      if (obj.type === ShipType.PLANET || obj.type === ShipType.SUN) {
+        const margin = obj.distance - 75000;
+        if (margin < jump) jump = margin;
+      }
+    }
+    if (jump <= 0) return;
+
     for (const obj of universeRef.current) {
       obj.location.z -= jump;
       obj.distance = Math.sqrt(obj.location.x ** 2 + obj.location.y ** 2 + obj.location.z ** 2);
     }
+    mcountRef.current &= 63;
     set_warp_stars(true);
     warpPulseRef.current = true;
     soundManager.play(Snd.BEEP);

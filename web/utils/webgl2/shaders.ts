@@ -12,6 +12,7 @@ layout(location = 4) in vec2 aUv;
 uniform mat4 uProj;
 uniform mat3 uModelRot;
 uniform vec3 uModelPos;
+uniform float uTime;
 
 out vec3 vNormal;
 out vec3 vColor;
@@ -21,9 +22,18 @@ out float vMat;
 out vec2 vUv;
 
 void main() {
-  vec3 viewPos = uModelRot * aPos + uModelPos;
+  vec3 pos = aPos;
+  // Animate thruster plasma exhaust cone apex with flickering length pulse + lateral turbulence
+  if (aMat > 1.5 && aMat < 2.5 && aUv.x < -0.5 && aUv.y > 0.75) {
+    float phase = aPos.x * 0.23 + aPos.y * 0.19;
+    float pulse = 1.0 + 0.18 * sin(uTime * 31.0 + phase) + 0.10 * sin(uTime * 47.0 - phase * 1.7);
+    pos.z -= 4.2 * (pulse - 0.85);
+    pos.x += sin(uTime * 37.0 + phase * 1.3) * 1.15;
+    pos.y += cos(uTime * 41.0 + phase * 0.9) * 1.15;
+  }
+  vec3 viewPos = uModelRot * pos + uModelPos;
   vViewPos = viewPos;
-  vLocalPos = aPos;
+  vLocalPos = pos;
   vNormal = normalize(uModelRot * aNormal);
   vColor = aColor;
   vMat = aMat;
@@ -47,9 +57,40 @@ uniform int uDepthOnly;
 uniform int uFlatMode;
 uniform float uTime;
 uniform sampler2D uAtlas;
+uniform sampler2D uAtlasMask;
 uniform int uUseAtlas;
 
 out vec4 fragColor;
+
+vec3 applyHullBump(
+  vec3 baseN,
+  vec2 bumpXY,
+  float strength,
+  vec3 dp1,
+  vec3 dp2,
+  vec2 duv1,
+  vec2 duv2
+) {
+  float uvDet = duv1.x * duv2.y - duv1.y * duv2.x;
+  if (abs(uvDet) < 1e-8) return baseN;
+
+  float uvFootprint = max(length(duv1), length(duv2));
+  float bumpFade = 1.0 - smoothstep(0.004, 0.025, uvFootprint);
+  if (bumpFade <= 0.001) return baseN;
+
+  float invDet = 1.0 / uvDet;
+  vec3 T = (dp1 * duv2.y - dp2 * duv1.y) * invDet;
+  vec3 B = (dp2 * duv1.x - dp1 * duv2.x) * invDet;
+
+  float tLen2 = dot(T, T);
+  float bLen2 = dot(B, B);
+  if (tLen2 < 1e-8 || bLen2 < 1e-8) return baseN;
+
+  T *= inversesqrt(tLen2);
+  B *= inversesqrt(bLen2);
+  float s = strength * bumpFade;
+  return normalize(baseN + (T * bumpXY.x + B * bumpXY.y) * s);
+}
 
 void main() {
   if (uDepthOnly == 1) {
@@ -57,8 +98,16 @@ void main() {
     return;
   }
 
+  // Evaluate screen-space derivatives unconditionally (GLSL ES 3.00 spec-safe across mobile GPUs)
+  vec3 dp1 = dFdx(vViewPos);
+  vec3 dp2 = dFdy(vViewPos);
+  vec2 duv1 = dFdx(vUv);
+  vec2 duv2 = dFdy(vUv);
+
+  bool hasAtlas = (uUseAtlas == 1 && vUv.x >= 0.0);
+
   // Sample 4-view projected SVG texture atlas (negative UV sentinel = procedural 3D thruster cones)
-  vec3 baseCol = (uUseAtlas == 1 && vUv.x >= 0.0)
+  vec3 baseCol = hasAtlas
     ? texture(uAtlas, vUv).rgb
     : vColor;
 
@@ -73,6 +122,14 @@ void main() {
     return;
   }
 
+  // Packed dark-line PBR material map: R=bumpX, G=bumpY, B=height/AO, A=specMask
+  vec4 matMap = hasAtlas
+    ? texture(uAtlasMask, vUv)
+    : vec4(0.5, 0.5, 1.0, 1.0);
+  vec2 bumpXY = matMap.rg * 2.0 - 1.0;
+  float height = matMap.b;
+  float specMask = matMap.a;
+
   vec3 N = normalize(vNormal);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(-vViewPos);
@@ -82,43 +139,74 @@ void main() {
   float ndv = max(dot(N, V), 0.0);
   float ndh = max(dot(N, H), 0.0);
 
-  // Material 2: Animated emissive ion/plasma thruster core & 3D exhaust plume cone
+  // Material 2: Turbulent animated emissive ion/plasma thruster core & 3D exhaust plume cone
   if (vMat > 1.5 && vMat < 2.5) {
-    float flicker = 0.88 + 0.12 * sin(uTime * 12.0 + vLocalPos.x * 0.14 + vLocalPos.z * 0.20);
-    float core = pow(ndv, 1.35);
-    vec3 hotCore = mix(baseCol * 1.15, vec3(1.0, 0.94, 0.68), core * 0.58);
-    vec3 col = clamp(hotCore * flicker + baseCol * 0.24, 0.0, 1.0);
-    fragColor = vec4(col, 1.0);
+    float axialT = (vUv.x < -0.5) ? clamp(vUv.y, 0.0, 1.0) : 0.35;
+    // Scrolling plasma turbulence waves moving backward along exhaust axis (-Z)
+    float w1 = sin(vLocalPos.z * 0.48 + uTime * 30.0 + sin(vLocalPos.x * 0.55 + uTime * 16.0) * 1.35);
+    float w2 = sin(vLocalPos.y * 0.62 - uTime * 23.0 + vLocalPos.z * 0.72 + uTime * 19.0);
+    float diamond = 0.5 + 0.5 * sin(axialT * 18.0 - uTime * 34.0 + vLocalPos.x * 0.12);
+    float turb = 0.80 + 0.22 * w1 + 0.14 * w2;
+    float core = pow(ndv, 1.15);
+
+    // Incandescent throat -> saturated plasma mid-cone -> flickering bright shock-diamond tip
+    float heat = clamp((1.0 - axialT * 0.72) * 0.78 + core * 0.52 + diamond * 0.26 * axialT, 0.0, 1.35);
+    vec3 whiteHot = vec3(1.0, 0.96, 0.82);
+    vec3 plasma = mix(baseCol * (1.18 + 0.28 * diamond), whiteHot, smoothstep(0.55, 1.15, heat));
+    vec3 col = plasma * turb + baseCol * 0.25 * (1.0 - axialT * 0.35);
+    fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
 
   // Material 3: Matte weathered asteroid / boulder / mineral rock
   if (vMat > 2.5 && vMat < 3.5) {
-    float diffuse = 0.52 + 0.54 * max(ndl, -0.18);
-    float bounce = max(-ndl, 0.0) * 0.10;
+    if (hasAtlas) {
+      N = applyHullBump(N, bumpXY, 1.4, dp1, dp2, duv1, duv2);
+      ndl = dot(N, L);
+    }
+    float cavityAO = mix(0.68, 1.0, height);
+    float diffuse = (0.52 + 0.54 * max(ndl, -0.18)) * cavityAO;
+    float bounce = max(-ndl, 0.0) * 0.10 * cavityAO;
     vec3 col = baseCol * diffuse + vec3(0.04, 0.05, 0.07) * bounce;
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
 
-  // Material 1: Glossy tinted cockpit canopy glass (or crystal mineral facet)
+  // Material 1: Glossy tinted cockpit canopy glass (dark frame mullions stay matte & bumped)
   if (vMat > 0.5 && vMat < 1.5) {
-    float diffuse = 0.66 + 0.34 * max(ndl, -0.1);
-    float spec = pow(ndh, 64.0) * 0.80;
-    float fresnel = pow(1.0 - ndv, 2.2) * 0.40;
+    if (hasAtlas) {
+      N = applyHullBump(N, bumpXY, 0.7, dp1, dp2, duv1, duv2);
+      ndl = dot(N, L);
+      ndv = max(dot(N, V), 0.0);
+      ndh = max(dot(N, H), 0.0);
+    }
+    float cavityAO = mix(0.65, 1.0, height);
+    float diffuse = (0.66 + 0.34 * max(ndl, -0.1)) * cavityAO;
+    float spec = pow(ndh, mix(8.0, 64.0, specMask)) * 0.80 * specMask;
+    float fresnel = pow(1.0 - ndv, 2.2) * 0.40 * specMask;
     vec3 skyTint = vec3(0.78, 0.94, 1.0);
     vec3 col = baseCol * diffuse + skyTint * (spec + fresnel);
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
 
-  // Material 0: Brushed metallic spacecraft hull alloy with crisp SVG decals
-  float keyLight = 0.74 + 0.32 * ndl;
-  float fillLight = max(-ndl, 0.0) * 0.08;
-  float spec = pow(ndh, 30.0) * 0.24;
-  float rim = pow(1.0 - ndv, 2.8) * 0.16;
+  // Material 0: PBR-inspired brushed metallic spacecraft hull alloy with engraved matte seams
+  if (hasAtlas) {
+    N = applyHullBump(N, bumpXY, 1.25, dp1, dp2, duv1, duv2);
+    ndl = dot(N, L);
+    ndv = max(dot(N, V), 0.0);
+    ndh = max(dot(N, H), 0.0);
+  }
 
-  vec3 specTint = mix(vec3(1.0), baseCol, 0.32);
+  float cavityAO = mix(0.60, 1.0, height);
+  float keyLight = (0.72 + 0.36 * ndl) * cavityAO;
+  float fillLight = max(-ndl, 0.0) * 0.08 * cavityAO;
+  // Dark panel lines are high-roughness matte (zero white specular / rim glare)
+  float shininess = mix(6.0, 42.0, specMask);
+  float spec = pow(ndh, shininess) * 0.34 * specMask;
+  float rim = pow(1.0 - ndv, 2.8) * 0.17 * specMask * mix(0.25, 1.0, height);
+
+  vec3 specTint = mix(vec3(1.0), baseCol, 0.34);
   vec3 col = baseCol * keyLight + vec3(0.06, 0.09, 0.15) * fillLight + specTint * spec + vec3(0.75, 0.86, 1.0) * rim;
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
@@ -187,6 +275,19 @@ void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
   float d = length(c) * 2.0;
   if (d > 1.0) discard;
+
+  if (uSoftGlow == 2) {
+    // Lamp-post optical glare: tight hot core + exponential bloom + subtle 4-point diffraction cross
+    vec2 ac = abs(c) * 2.0;
+    float core = exp(-d * d * 20.0);
+    float halo = pow(max(0.0, 1.0 - d), 2.5) * 0.52;
+    float hStreak = exp(-ac.y * 26.0) * exp(-ac.x * 2.6) * 0.62;
+    float vStreak = exp(-ac.x * 30.0) * exp(-ac.y * 4.2) * 0.28;
+    float intensity = core + halo + hStreak + vStreak;
+    vec3 tint = mix(vColor.rgb, vec3(1.0, 0.98, 0.94), clamp(core * 0.9 + hStreak * 0.32, 0.0, 1.0));
+    fragColor = vec4(tint, clamp(vColor.a * intensity, 0.0, 1.0));
+    return;
+  }
 
   float alpha = uSoftGlow == 1
     ? smoothstep(1.0, 0.1, d)
