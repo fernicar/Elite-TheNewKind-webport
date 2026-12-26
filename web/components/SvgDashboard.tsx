@@ -408,8 +408,9 @@ export const SvgDashboard = () => {
         {leftShieldRows.map((row) => (
           <g key={row.label}>
             <text
-              x="4"
+              x={16.75}
               y={row.textY}
+              textAnchor="middle"
               fill="#fbbf24"
               fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
@@ -429,8 +430,9 @@ export const SvgDashboard = () => {
         {leftSysRows.map((row) => (
           <g key={row.label}>
             <text
-              x="4"
+              x={16.75}
               y={row.textY}
+              textAnchor="middle"
               fill="#fbbf24"
               fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
@@ -656,9 +658,9 @@ export const SvgDashboard = () => {
               opacity="0.8"
             />
             <text
-              x="508.5"
+              x={495.25}
               y={row.textY}
-              textAnchor="end"
+              textAnchor="middle"
               fill="#fbbf24"
               fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
@@ -692,9 +694,9 @@ export const SvgDashboard = () => {
               opacity="0.45"
             />
             <text
-              x="504.5"
+              x={495.25}
               y={bank.textY}
-              textAnchor="end"
+              textAnchor="middle"
               fill="#fbbf24"
               fontFamily="var(--app-font, monospace)"
               fontWeight="bold"

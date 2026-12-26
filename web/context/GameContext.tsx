@@ -295,11 +295,15 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   const setGalacticHeatMap = useCallback((value: boolean) => updateSettings({ galacticHeatMap: value }), [updateSettings]);
   const setHeatMapInfo = useCallback((value: number) => updateSettings({ heatMapInfo: value }), [updateSettings]);
   const setShowJumpHistory = useCallback((value: boolean) => updateSettings({ showJumpHistory: value }), [updateSettings]);
-  const { galacticHeatMap, heatMapInfo, showJumpHistory, bgmVolume } = settings;
+  const { galacticHeatMap, heatMapInfo, showJumpHistory, bgmVolume, sfxVolume } = settings;
 
   useEffect(() => {
     soundManager.setBgmVolume(bgmVolume);
   }, [bgmVolume]);
+
+  useEffect(() => {
+    soundManager.setSfxVolume(sfxVolume);
+  }, [sfxVolume]);
 
   const [flightState, setFlightState] = useState<FlightState>(INITIAL_FLIGHT_STATE);
   const [introShipId, setIntroShipId] = useState<number>(ShipType.COBRA3);

@@ -236,13 +236,18 @@ const ClassicDashboard = () => {
         }
 
         // ECM Indicator (also illuminated while viewing Dashboard Guide so players can locate it)
+        const appFont =
+            (typeof document !== 'undefined'
+                ? getComputedStyle(document.documentElement).getPropertyValue('--app-font').trim()
+                : '') || 'monospace';
+
         if (ecm > 0 || currentScreenRef.current === Screen.DASHBOARD_DOCS) {
             const ecmImg = assetManager.getImage(AssetKeys.ECM);
             if (ecmImg) {
                 ctx.drawImage(ecmImg, 115, 140);
             } else {
                 ctx.fillStyle = '#fff';
-                ctx.font = 'bold 36px monospace';
+                ctx.font = `bold 36px ${appFont}`;
                 ctx.fillText("E", 115, 155);
             }
         }
@@ -270,7 +275,7 @@ const ClassicDashboard = () => {
                  ctx.drawImage(safeImg, lightCenterX - safeImg.width / 2, lightCenterY - safeImg.height / 2);
              } else {
                  ctx.fillStyle = '#fff';
-                 ctx.font = 'bold 24px monospace';
+                 ctx.font = `bold 24px ${appFont}`;
                  ctx.textAlign = 'center';
                  ctx.textBaseline = 'middle';
                  ctx.fillText('S', lightCenterX, lightCenterY);

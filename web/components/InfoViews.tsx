@@ -246,12 +246,12 @@ export const EquipShipView = () => {
   // Dynamic Fuel Price
   const fuelCost = Math.floor((70 - commander.fuel) * 2); // 2 Cr per 0.1 LY? Approximate.
   
-  const handleBuy = () => {
-      const item = availableItems[selectedIdx];
+  const handleBuy = (targetIdx: number = selectedIdx) => {
+      const item = availableItems[targetIdx];
       if (!item) return;
 
       if (typeof item.id === 'string' && item.id.includes('LASER')) {
-          setExpandedLaser(selectedIdx === expandedLaser ? null : selectedIdx);
+          setExpandedLaser(targetIdx === expandedLaser ? null : targetIdx);
           return;
       }
 
@@ -301,33 +301,48 @@ export const EquipShipView = () => {
             const canAfford = commander.credits >= price;
             const isSelected = idx === selectedIdx;
             
-            // Check if already owned (simple check)
+            // Check if already owned (FUEL is maxed at 7.0 LY = 70)
             let owned = false;
             if (item.id === Equipment.MISSILE) owned = commander.missiles >= 4;
             else if (item.id === Equipment.FUEL) owned = commander.fuel >= 70;
             else if (typeof item.id === 'number') owned = commander.equipment.includes(item.id);
+
+            const canBuy = !owned && canAfford;
+            const rowColorClass = isSelected
+              ? 'bg-red-900 text-white'
+              : owned
+                ? 'text-gray-500 hover:bg-green-900'
+                : !canAfford
+                  ? 'text-red-400 hover:bg-green-900'
+                  : 'hover:bg-green-900';
+            const nameColorClass = isFuel && owned && !isSelected
+              ? 'hover:bg-green-900'
+              : rowColorClass;
             
             return (
               <div key={idx} className="contents">
                   <div 
-                    className={`text-right cursor-pointer truncate
-                      ${isSelected ? 'bg-red-900 text-white' : 'hover:bg-green-900'}
-                      ${owned ? 'text-gray-500' : ''}
-                      ${!canAfford && !owned ? 'text-red-400' : ''}
-                    `}
-                    onClick={() => { setSelectedIdx(idx); if (item.id === Equipment.FUEL || typeof item.id === 'number') handleBuy(); }}
+                    className={`text-right cursor-pointer truncate ${nameColorClass}`}
+                    onClick={() => setSelectedIdx(idx)}
                   >
                     {item.name}:
                   </div>
                   <div 
-                    className={`cursor-pointer
-                      ${isSelected ? 'bg-red-900 text-white' : 'hover:bg-green-900'}
-                      ${owned ? 'text-gray-500' : ''}
-                      ${!canAfford && !owned ? 'text-red-400' : ''}
-                    `}
-                    onClick={() => { setSelectedIdx(idx); if (item.id === Equipment.FUEL || typeof item.id === 'number') handleBuy(); }}
+                    className={`group flex items-center justify-between pr-1.5 cursor-pointer ${rowColorClass}`}
+                    onClick={() => { setSelectedIdx(idx); if (canBuy) handleBuy(idx); }}
                   >
-                    {(price / 10).toFixed(1)}
+                    <span>{(price / 10).toFixed(1)}</span>
+                    <span
+                      className={`text-[18px] leading-none font-bold transition-opacity ${
+                        isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      } ${
+                        canBuy
+                          ? 'text-yellow-300'
+                          : 'line-through decoration-2 text-red-200/80'
+                      }`}
+                    >
+                      BUY
+                    </span>
                   </div>
                   
                   {/* Laser Mount Sub-menu */}
@@ -371,6 +386,7 @@ export const OptionsView = () => {
     showJumpHistory,
     svgDashboard,
     bgmVolume,
+    sfxVolume,
     touchControls,
     fontStyle,
     scanlines,
@@ -390,10 +406,12 @@ export const OptionsView = () => {
   const fontStyleOpts = FONT_STYLE_LABELS;
   const scanlinesOpts = SCANLINE_LABELS;
 
-  const numSettings = 13;
+  const numSettings = 14;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
+  const increaseSfxVol = () => updateSettings({ sfxVolume: Math.min(100, sfxVolume + 10) });
+  const decreaseSfxVol = () => updateSettings({ sfxVolume: Math.max(0, sfxVolume - 10) });
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -411,9 +429,10 @@ export const OptionsView = () => {
           if (selectedRow === 7 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
-          if (selectedRow === 10 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
-          if (selectedRow === 11 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
-          if (selectedRow === 12 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 10) updateSettings({ sfxVolume: Math.min(100, sfxVolume + 10) });
+          if (selectedRow === 11 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
+          if (selectedRow === 12 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
+          if (selectedRow === 13 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
           if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
@@ -426,9 +445,10 @@ export const OptionsView = () => {
           if (selectedRow === 7 && e.key === 'ArrowLeft') updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && e.key === 'ArrowLeft') updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
-          if (selectedRow === 10 && e.key === 'ArrowLeft') updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
-          if (selectedRow === 11 && e.key === 'ArrowLeft') updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
-          if (selectedRow === 12 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 10) updateSettings({ sfxVolume: Math.max(0, sfxVolume - 10) });
+          if (selectedRow === 11 && e.key === 'ArrowLeft') updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
+          if (selectedRow === 12 && e.key === 'ArrowLeft') updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
+          if (selectedRow === 13 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -445,6 +465,7 @@ export const OptionsView = () => {
     showJumpHistory,
     svgDashboard,
     bgmVolume,
+    sfxVolume,
     touchControls,
     fontStyle,
     scanlines,
@@ -534,17 +555,40 @@ export const OptionsView = () => {
             </span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(10); updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length }); }}>
+        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(10)}>
+            <span>SFX VOL:</span>
+            <span className="flex items-center gap-2 select-none">
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(10); increaseSfxVol(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Increase SFX volume"
+                >
+                    +
+                </button>
+                <span className="inline-block w-[3ch] text-center">{sfxVolume}</span>
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(10); decreaseSfxVol(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Decrease SFX volume"
+                >
+                    -
+                </button>
+            </span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 11 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(11); updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length }); }}>
             <span>Font:</span>
             <span>{fontStyleOpts[fontStyle] ?? fontStyleOpts[0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 11 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(11); updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length }); }}>
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 12 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(12); updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length }); }}>
             <span>Scanlines:</span>
             <span>{scanlinesOpts[scanlines] ?? scanlinesOpts[0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 12 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(12); updateSettings({ touchControls: !touchControls }); }}>
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 13 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(13); updateSettings({ touchControls: !touchControls }); }}>
             <span>Touch Controls:</span>
             <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
         </div>
@@ -752,6 +796,10 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
       { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
       { code: 'AA/WIRE', name: 'RETRO VISUALS', badgeColor: 'text-white', desc: 'Anti-Alias OFF drops to 0.5x chunky pixels. Wireframe renders a white Sun circle and monochrome launch/dock/jump tunnels.' },
+      { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline VT323, Tech Mono (Share Tech Mono), and System monospace across UI and dashboard labels.' },
+      { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
+      { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
+      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, EQIP, and LNCH. In LAND mode battle-only slots stay hidden.' },
       { code: 'SHARE/IMP', name: '.JSON BACKUP', badgeColor: 'text-cyan-400', desc: 'Menu rows 1-2 share/export or import .json bundles containing your commander save, settings, and control bindings.' },
     ],
   },

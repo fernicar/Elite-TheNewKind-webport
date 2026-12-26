@@ -30,11 +30,13 @@ interface MusicRequest {
 class SoundManager {
   private ctx: AudioContext | null = null;
   private bgmGainNode: GainNode | null = null;
+  private sfxGainNode: GainNode | null = null;
   private enabled: boolean = false;
   private currentMusic: HTMLAudioElement | null = null;
   private synth: any = null;
   private synthReady: boolean = false;
   private bgmVolume: number = 50;
+  private sfxVolume: number = 70;
   private pendingMusic: MusicRequest | null = null;
   private startingRequest: MusicRequest | null = null;
   private activeTrack: Snd | null = null;
@@ -57,6 +59,9 @@ class SoundManager {
         const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
         if (!AudioCtor) return false;
         this.ctx = new AudioCtor();
+        this.sfxGainNode = this.ctx.createGain();
+        this.sfxGainNode.gain.setValueAtTime(this.volumeToGain(this.sfxVolume), this.ctx.currentTime);
+        this.sfxGainNode.connect(this.ctx.destination);
         this.enabled = true;
         this.ctx.onstatechange = () => {
           if (this.ctx?.state === 'running' && this.pendingMusic && !this.isPlayingMusic) {
@@ -136,8 +141,22 @@ class SoundManager {
       this.applyBgmGain();
   }
 
+  setSfxVolume(volume: number) {
+      this.sfxVolume = Math.max(0, Math.min(100, Math.round(volume)));
+      const gain = this.volumeToGain(this.sfxVolume);
+      if (this.sfxGainNode && this.ctx) {
+          try {
+              const now = this.ctx.currentTime;
+              this.sfxGainNode.gain.cancelScheduledValues(now);
+              this.sfxGainNode.gain.setTargetAtTime(gain, now, 0.015);
+          } catch (e) {
+              this.sfxGainNode.gain.value = gain;
+          }
+      }
+  }
+
   play(sound: Snd) {
-    if (!this.enabled || !this.ctx) return;
+    if (!this.enabled || !this.ctx || this.sfxVolume <= 0) return;
     
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -318,7 +337,7 @@ class SoundManager {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.sfxGainNode || this.ctx.destination);
 
     osc.start();
     osc.stop(this.ctx.currentTime + duration);
@@ -342,7 +361,7 @@ class SoundManager {
     gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
 
     noise.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.sfxGainNode || this.ctx.destination);
     noise.start();
   }
 }

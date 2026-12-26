@@ -106,6 +106,7 @@ export interface GameSettings {
   showJumpHistory: boolean;
   svgDashboard: boolean;
   bgmVolume: number;
+  sfxVolume: number;
   touchControls: boolean;
   fontStyle: number;
   scanlines: number;
@@ -142,6 +143,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   showJumpHistory: false,
   svgDashboard: false,
   bgmVolume: 50,
+  sfxVolume: 70,
   touchControls: false,
   fontStyle: 0,
   scanlines: 0,
@@ -178,6 +180,7 @@ export const sanitizeSettings = (parsed: unknown, fallback: GameSettings = getDe
     showJumpHistory: typeof p.showJumpHistory === 'boolean' ? p.showJumpHistory : fallback.showJumpHistory,
     svgDashboard: typeof p.svgDashboard === 'boolean' ? p.svgDashboard : fallback.svgDashboard,
     bgmVolume: clampStepInt(p.bgmVolume, 0, 100, 10, fallback.bgmVolume),
+    sfxVolume: clampStepInt(p.sfxVolume, 0, 100, 10, fallback.sfxVolume),
     touchControls: typeof p.touchControls === 'boolean' ? p.touchControls : fallback.touchControls,
     fontStyle: clampInt(p.fontStyle, 0, FONT_STYLE_STACKS.length - 1, fallback.fontStyle),
     scanlines: clampInt(p.scanlines, 0, SCANLINE_LABELS.length - 1, fallback.scanlines),

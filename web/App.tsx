@@ -1569,25 +1569,44 @@ const GameInterface = () => {
     );
   };
 
-  // Landscape Left outer column (5 persistent blue slots): RLT, SLT, UNM, SPD+, SPD-
+  const [showMenu, setShowMenu] = useState(false);
+  const [debugMode, setDebugMode] = useState(false);
+  const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const triggerImportPicker = () => importFileInputRef.current?.click();
+
+  const isLandingMode = !isDocked && flightMode === 'LANDING';
+
+  // Landscape Left outer column (5 persistent blue slots)
   const leftBlueButtons = isDocked
-    ? [0, 1, 2, 3, 4].map((i) => blankBlueButton(`lb-d-${i}`))
+    ? [
+        renderBlueTap('lb-d-save', 'SAVE', saveGame, 'blue'),
+        renderBlueTap('lb-d-load', 'LOAD', loadGame, 'blue'),
+        renderBlueTap('lb-d-share', 'SHARE', () => { void exportSaveJson(); }, 'cyan'),
+        renderBlueTap('lb-d-imp', 'IMP', triggerImportPicker, 'cyan'),
+        renderBlueTap('lb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue'),
+      ]
     : [
         renderBlueHold('lb-rlt', 'RLT', 'rollLeft'),
         renderBlueHold('lb-slt', 'SLT', 'strafeLeft'),
-        renderUnmButton('lb-unm'),
+        isLandingMode ? blankBlueButton('lb-unm-off') : renderUnmButton('lb-unm'),
         renderSpdButton('lb-spdp', 'SPD+', 2, increaseSpeed),
         renderSpdButton('lb-spdm', 'SPD-', -2, decreaseSpeed),
       ];
 
-  // Landscape Right outer column (5 persistent blue slots): RRT, SRT, ECM, LCK, FIRE (or PERM/DOCK in LANDING)
+  // Landscape Right outer column (5 persistent blue slots)
   const rightBlueButtons = isDocked
-    ? [0, 1, 2, 3, 4].map((i) => blankBlueButton(`rb-d-${i}`))
+    ? [
+        renderBlueTap('rb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue'),
+        renderBlueTap('rb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue'),
+        renderBlueTap('rb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue'),
+        renderBlueTap('rb-d-eqip', 'EQIP', () => setScreen(Screen.EQUIP_SHIP), 'blue'),
+        renderBlueTap('rb-d-lnch', 'LNCH', launch, 'amber'),
+      ]
     : [
         renderBlueHold('rb-rrt', 'RRT', 'rollRight'),
         renderBlueHold('rb-srt', 'SRT', 'strafeRight'),
-        renderBlueTap('rb-ecm', 'ECM', activateECM),
-        renderLockButton('rb-lck'),
+        isLandingMode ? blankBlueButton('rb-ecm-off') : renderBlueTap('rb-ecm', 'ECM', activateECM),
+        isLandingMode ? blankBlueButton('rb-lck-off') : renderLockButton('rb-lck'),
         renderFireOrDockButton('rb-fire'),
       ];
 
@@ -1624,33 +1643,43 @@ const GameInterface = () => {
   );
 
   // Portrait Bottom Panel (2x5 = 10 persistent blue slots):
-  // Row 1: RLT | RRT | SPD+ | UNM | ECM
-  // Row 2: SLT | SRT | SPD- | LCK | FIRE
+  // Flight Row 1: RLT | RRT | SPD+ | UNM | ECM
+  // Flight Row 2: SLT | SRT | SPD- | LCK | FIRE (or PERM/DOCK in LANDING)
+  // Docked Row 1: SAVE | LOAD | SHARE | IMP | SET
+  // Docked Row 2: KEYS | DOCS | 3D | EQIP | LNCH
   const portraitSpacecraftControls = (
       <div className="grid grid-cols-5 grid-rows-2 gap-[1px] w-full h-full min-h-0 min-w-0">
           {isDocked ? (
-              Array.from({ length: 10 }, (_, i) => blankBlueButton(`pb-d-${i}`))
+              <>
+                  {renderBlueTap('pb-d-save', 'SAVE', saveGame, 'blue')}
+                  {renderBlueTap('pb-d-load', 'LOAD', loadGame, 'blue')}
+                  {renderBlueTap('pb-d-share', 'SHARE', () => { void exportSaveJson(); }, 'cyan')}
+                  {renderBlueTap('pb-d-imp', 'IMP', triggerImportPicker, 'cyan')}
+                  {renderBlueTap('pb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue')}
+
+                  {renderBlueTap('pb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue')}
+                  {renderBlueTap('pb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue')}
+                  {renderBlueTap('pb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue')}
+                  {renderBlueTap('pb-d-eqip', 'EQIP', () => setScreen(Screen.EQUIP_SHIP), 'blue')}
+                  {renderBlueTap('pb-d-lnch', 'LNCH', launch, 'amber')}
+              </>
           ) : (
               <>
                   {renderBlueHold('pb-rlt', 'RLT', 'rollLeft')}
                   {renderBlueHold('pb-rrt', 'RRT', 'rollRight')}
                   {renderSpdButton('pb-spdp', 'SPD+', 2, increaseSpeed)}
-                  {renderUnmButton('pb-unm')}
-                  {renderBlueTap('pb-ecm', 'ECM', activateECM)}
+                  {isLandingMode ? blankBlueButton('pb-unm-off') : renderUnmButton('pb-unm')}
+                  {isLandingMode ? blankBlueButton('pb-ecm-off') : renderBlueTap('pb-ecm', 'ECM', activateECM)}
 
                   {renderBlueHold('pb-slt', 'SLT', 'strafeLeft')}
                   {renderBlueHold('pb-srt', 'SRT', 'strafeRight')}
                   {renderSpdButton('pb-spdm', 'SPD-', -2, decreaseSpeed)}
-                  {renderLockButton('pb-lck')}
+                  {isLandingMode ? blankBlueButton('pb-lck-off') : renderLockButton('pb-lck')}
                   {renderFireOrDockButton('pb-fire')}
               </>
           )}
       </div>
   );
-
-  const [showMenu, setShowMenu] = useState(false);
-  const [debugMode, setDebugMode] = useState(false);
-  const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
