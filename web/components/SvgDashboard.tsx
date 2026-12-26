@@ -411,7 +411,7 @@ export const SvgDashboard = () => {
               x="4"
               y={row.textY}
               fill="#fbbf24"
-              fontFamily="monospace"
+              fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
               fontSize="18.5"
               letterSpacing="-1.2"
@@ -432,7 +432,7 @@ export const SvgDashboard = () => {
               x="4"
               y={row.textY}
               fill="#fbbf24"
-              fontFamily="monospace"
+              fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
               fontSize="18.5"
               letterSpacing="-1.2"
@@ -489,7 +489,7 @@ export const SvgDashboard = () => {
             y="6"
             textAnchor="middle"
             fill="#e0f7ff"
-            fontFamily="monospace"
+            fontFamily="var(--app-font, monospace)"
             fontWeight="bold"
             fontSize="18"
             filter="url(#svgGlow)"
@@ -517,7 +517,7 @@ export const SvgDashboard = () => {
             y="22"
             textAnchor="middle"
             fill="#283344"
-            fontFamily="monospace"
+            fontFamily="var(--app-font, monospace)"
             fontWeight="bold"
             fontSize="23"
           >
@@ -565,7 +565,7 @@ export const SvgDashboard = () => {
           y="151"
           textAnchor="middle"
           fill="#0b0f17"
-          fontFamily="monospace"
+          fontFamily="var(--app-font, monospace)"
           fontWeight="bold"
           fontSize="16.5"
           letterSpacing="1"
@@ -660,7 +660,7 @@ export const SvgDashboard = () => {
               y={row.textY}
               textAnchor="end"
               fill="#fbbf24"
-              fontFamily="monospace"
+              fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
               fontSize="18.5"
               letterSpacing="-1.2"
@@ -696,7 +696,7 @@ export const SvgDashboard = () => {
               y={bank.textY}
               textAnchor="end"
               fill="#fbbf24"
-              fontFamily="monospace"
+              fontFamily="var(--app-font, monospace)"
               fontWeight="bold"
               fontSize="20.5"
             >

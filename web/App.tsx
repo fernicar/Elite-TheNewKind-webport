@@ -21,6 +21,7 @@ import { soundManager, Snd } from './utils/sound';
 import { assetManager, AssetKeys } from './utils/assets';
 import { SHIP_DATA } from './data/shipData';
 import { matchesBinding, ControlAction } from './utils/controls';
+import { FONT_STYLE_STACKS } from './utils/storage';
 
 // --- Break Pattern Animation ---
 const BreakPattern = () => {
@@ -1033,7 +1034,12 @@ const FunctionButton = ({
             : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
         }`}
       >
-        {label}
+        {label.split('\n').map((line, i, arr) => (
+          <React.Fragment key={i}>
+            {line}
+            {i < arr.length - 1 && <br />}
+          </React.Fragment>
+        ))}
       </span>
     </button>
   );
@@ -1299,10 +1305,16 @@ const GameInterface = () => {
       cheatInstantDock, cheatClearHostiles, cheatGalacticJump, cheatSetEliteRank,
       toggleAutoPilot, autoPilot, toggleFlightMode, requestDockingPermission, stepIntroShip,
       setSpeed, increaseSpeed, decreaseSpeed, fireLaser, activateEnergyBomb, launchEscapePod,
-      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activeBindings, heldControls
+      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activeBindings, heldControls,
+      settings
   } = useGame();
 
   const isDocked = view === View.DOCKED;
+
+  useEffect(() => {
+    const fontStack = FONT_STYLE_STACKS[settings.fontStyle] ?? FONT_STYLE_STACKS[0];
+    document.documentElement.style.setProperty('--app-font', fontStack);
+  }, [settings.fontStyle]);
 
   React.useEffect(() => {
     const isFlightView =
@@ -1587,21 +1599,21 @@ const GameInterface = () => {
 
   const renderViewControls = (isLandscape: boolean) => (
       <div className={`grid ${isLandscape ? 'grid-rows-5' : 'grid-cols-5'} gap-[1px] w-full h-full min-h-0 min-w-0`}>
-          <FunctionButton label={isDocked ? "F1 LNCH" : "F1 FRNT"} onClick={() => isDocked ? launch() : setScreen(Screen.FRONT_VIEW)} active={currentScreen === Screen.FRONT_VIEW} />
-          <FunctionButton label="F2 REAR" onClick={() => !isDocked && setScreen(Screen.REAR_VIEW)} active={currentScreen === Screen.REAR_VIEW} />
-          <FunctionButton label="F3 LEFT" onClick={() => !isDocked && setScreen(Screen.LEFT_VIEW)} active={currentScreen === Screen.LEFT_VIEW} />
-          <FunctionButton label={isDocked ? "F4 EQIP" : "F4 RGHT"} onClick={() => isDocked ? setScreen(Screen.EQUIP_SHIP) : setScreen(Screen.RIGHT_VIEW)} active={currentScreen === Screen.RIGHT_VIEW || currentScreen === Screen.EQUIP_SHIP} />
-          <FunctionButton label="F5 GAL" onClick={() => setScreen(Screen.GALACTIC_CHART)} active={currentScreen === Screen.GALACTIC_CHART} />
+          <FunctionButton label={isDocked ? "F1\nLNCH" : "F1\nFRNT"} onClick={() => isDocked ? launch() : setScreen(Screen.FRONT_VIEW)} active={currentScreen === Screen.FRONT_VIEW} />
+          <FunctionButton label={"F2\nREAR"} onClick={() => !isDocked && setScreen(Screen.REAR_VIEW)} active={currentScreen === Screen.REAR_VIEW} />
+          <FunctionButton label={"F3\nLEFT"} onClick={() => !isDocked && setScreen(Screen.LEFT_VIEW)} active={currentScreen === Screen.LEFT_VIEW} />
+          <FunctionButton label={isDocked ? "F4\nEQIP" : "F4\nRGHT"} onClick={() => isDocked ? setScreen(Screen.EQUIP_SHIP) : setScreen(Screen.RIGHT_VIEW)} active={currentScreen === Screen.RIGHT_VIEW || currentScreen === Screen.EQUIP_SHIP} />
+          <FunctionButton label={"F5\nGAL"} onClick={() => setScreen(Screen.GALACTIC_CHART)} active={currentScreen === Screen.GALACTIC_CHART} />
       </div>
   );
 
   const renderInfoControls = (isLandscape: boolean) => (
       <div className={`grid ${isLandscape ? 'grid-rows-5' : 'grid-cols-5'} gap-[1px] w-full h-full min-h-0 min-w-0`}>
-          <FunctionButton label="F6 LOCL" onClick={() => setScreen(Screen.SHORT_RANGE_CHART)} active={currentScreen === Screen.SHORT_RANGE_CHART} />
-          <FunctionButton label="F7 DATA" onClick={() => setScreen(Screen.PLANET_DATA)} active={currentScreen === Screen.PLANET_DATA} />
-          <FunctionButton label="F8 MKT" onClick={() => setScreen(Screen.MARKET_PRICES)} active={currentScreen === Screen.MARKET_PRICES} />
-          <FunctionButton label="F9 STAT" onClick={() => setScreen(Screen.CMDR_STATUS)} active={currentScreen === Screen.CMDR_STATUS} />
-          <FunctionButton label="F10 INV" onClick={() => setScreen(Screen.INVENTORY)} active={currentScreen === Screen.INVENTORY} />
+          <FunctionButton label={"F6\nLOCL"} onClick={() => setScreen(Screen.SHORT_RANGE_CHART)} active={currentScreen === Screen.SHORT_RANGE_CHART} />
+          <FunctionButton label={"F7\nDATA"} onClick={() => setScreen(Screen.PLANET_DATA)} active={currentScreen === Screen.PLANET_DATA} />
+          <FunctionButton label={"F8\nMKT"} onClick={() => setScreen(Screen.MARKET_PRICES)} active={currentScreen === Screen.MARKET_PRICES} />
+          <FunctionButton label={"F9\nSTAT"} onClick={() => setScreen(Screen.CMDR_STATUS)} active={currentScreen === Screen.CMDR_STATUS} />
+          <FunctionButton label={"F10\nINV"} onClick={() => setScreen(Screen.INVENTORY)} active={currentScreen === Screen.INVENTORY} />
       </div>
   );
 
@@ -1758,6 +1770,48 @@ const GameInterface = () => {
                       </div>
                   </div>
               )}
+
+              {/* Optional CRT Scanlines Overlay */}
+              {settings.scanlines > 0 && (() => {
+                  const isStrong = settings.scanlines >= 2;
+                  const isDouble = settings.scanlines === 3;
+                  return (
+                      <>
+                          <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[59]"
+                              style={{
+                                  backdropFilter: isStrong
+                                      ? 'brightness(1.12) contrast(1.04)'
+                                      : 'brightness(1.06)',
+                                  WebkitBackdropFilter: isStrong
+                                      ? 'brightness(1.12) contrast(1.04)'
+                                      : 'brightness(1.06)',
+                              }}
+                          />
+                          <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[60] mix-blend-overlay"
+                              style={{
+                                  backgroundImage: isDouble
+                                      ? 'repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.36) 0px, rgba(255, 255, 255, 0.36) 2px, rgba(0, 0, 0, 0.36) 2px, rgba(0, 0, 0, 0.36) 4px)'
+                                      : isStrong
+                                          ? 'repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.36) 0px, rgba(255, 255, 255, 0.36) 1px, rgba(0, 0, 0, 0.36) 1px, rgba(0, 0, 0, 0.36) 2px)'
+                                          : 'repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.20) 0px, rgba(255, 255, 255, 0.20) 1px, rgba(0, 0, 0, 0.20) 1px, rgba(0, 0, 0, 0.20) 2px)',
+                              }}
+                          />
+                          <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 z-[61]"
+                              style={{
+                                  backgroundImage: isStrong
+                                      ? 'radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.34) 100%)'
+                                      : 'radial-gradient(ellipse at center, transparent 66%, rgba(0, 0, 0, 0.20) 100%)',
+                              }}
+                          />
+                      </>
+                  );
+              })()}
           </div>
 
           {/* Panel 2: Right (Landscape) = F6-F10 + Combat | Bottom (Portrait) = All spacecraft controls */}

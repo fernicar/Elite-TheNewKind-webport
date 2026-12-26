@@ -107,7 +107,17 @@ export interface GameSettings {
   svgDashboard: boolean;
   bgmVolume: number;
   touchControls: boolean;
+  fontStyle: number;
+  scanlines: number;
 }
+
+export const FONT_STYLE_LABELS = ['VT323', 'Tech Mono', 'System'] as const;
+export const FONT_STYLE_STACKS = [
+  "'VT323', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  "'Share Tech Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+] as const;
+export const SCANLINE_LABELS = ['Off', 'Soft', 'CRT', 'CRT 2x'] as const;
 
 export const detectTouchDevice = (): boolean => {
   try {
@@ -133,6 +143,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   svgDashboard: false,
   bgmVolume: 50,
   touchControls: false,
+  fontStyle: 0,
+  scanlines: 0,
 };
 
 const getDefaultSettings = (): GameSettings => ({
@@ -167,6 +179,8 @@ export const sanitizeSettings = (parsed: unknown, fallback: GameSettings = getDe
     svgDashboard: typeof p.svgDashboard === 'boolean' ? p.svgDashboard : fallback.svgDashboard,
     bgmVolume: clampStepInt(p.bgmVolume, 0, 100, 10, fallback.bgmVolume),
     touchControls: typeof p.touchControls === 'boolean' ? p.touchControls : fallback.touchControls,
+    fontStyle: clampInt(p.fontStyle, 0, FONT_STYLE_STACKS.length - 1, fallback.fontStyle),
+    scanlines: clampInt(p.scanlines, 0, SCANLINE_LABELS.length - 1, fallback.scanlines),
   };
 };
 

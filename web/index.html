@@ -6,10 +6,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Elite: The New Kind</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              mono: 'var(--app-font, "VT323", monospace)',
+            },
+          },
+        },
+      };
+    </script>
     <style>
-      @import url('https://fonts.googleapis.com/css2?family=VT323&display=swap');
+      :root {
+        --app-font: 'VT323', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+      body,
+      .font-mono {
+        font-family: var(--app-font) !important;
+      }
       body {
-        font-family: 'VT323', monospace;
         background-color: #000;
         color: #00ff00;
         overflow: hidden;

@@ -13,6 +13,7 @@ import {
   formatBinding,
   normalizeKeyEvent,
 } from '../utils/controls';
+import { FONT_STYLE_LABELS, SCANLINE_LABELS } from '../utils/storage';
 
 // --- Commander Status Screen ---
 export const CommanderStatusView = () => {
@@ -371,6 +372,8 @@ export const OptionsView = () => {
     svgDashboard,
     bgmVolume,
     touchControls,
+    fontStyle,
+    scanlines,
   } = settings;
   const [selectedRow, setSelectedRow] = useState(0);
 
@@ -384,8 +387,10 @@ export const OptionsView = () => {
   const showJumpHistoryOpts = ["Off", "On"];
   const svgDashboardOpts = ["Off", "On"];
   const touchControlsOpts = ["Off", "On"];
+  const fontStyleOpts = FONT_STYLE_LABELS;
+  const scanlinesOpts = SCANLINE_LABELS;
 
-  const numSettings = 11;
+  const numSettings = 13;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
@@ -406,7 +411,9 @@ export const OptionsView = () => {
           if (selectedRow === 7 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
-          if (selectedRow === 10 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 10 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
+          if (selectedRow === 11 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
+          if (selectedRow === 12 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
           if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
@@ -419,7 +426,9 @@ export const OptionsView = () => {
           if (selectedRow === 7 && e.key === 'ArrowLeft') updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && e.key === 'ArrowLeft') updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
-          if (selectedRow === 10 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 10 && e.key === 'ArrowLeft') updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
+          if (selectedRow === 11 && e.key === 'ArrowLeft') updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
+          if (selectedRow === 12 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -437,6 +446,8 @@ export const OptionsView = () => {
     svgDashboard,
     bgmVolume,
     touchControls,
+    fontStyle,
+    scanlines,
     updateSettings,
     graphicsOpts.length,
     antiAliasOpts.length,
@@ -444,6 +455,8 @@ export const OptionsView = () => {
     planetDescOpts.length,
     instantDockOpts.length,
     heatMapInfoOpts.length,
+    fontStyleOpts.length,
+    scanlinesOpts.length,
   ]);
 
   return (
@@ -521,7 +534,17 @@ export const OptionsView = () => {
             </span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(10); updateSettings({ touchControls: !touchControls }); }}>
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(10); updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length }); }}>
+            <span>Font:</span>
+            <span>{fontStyleOpts[fontStyle] ?? fontStyleOpts[0]}</span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 11 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(11); updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length }); }}>
+            <span>Scanlines:</span>
+            <span>{scanlinesOpts[scanlines] ?? scanlinesOpts[0]}</span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 12 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(12); updateSettings({ touchControls: !touchControls }); }}>
             <span>Touch Controls:</span>
             <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
         </div>
