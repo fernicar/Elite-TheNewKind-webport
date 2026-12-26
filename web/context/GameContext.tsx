@@ -45,6 +45,12 @@ export interface LaserFlashState {
   jitterY: number;
 }
 
+export interface PlanetPreview {
+  planet: GalaxySeed;
+  galaxyNumber: number;
+  galaxySeed: GalaxySeed;
+}
+
 interface GameState {
   commander: Commander;
   currentScreen: Screen;
@@ -52,6 +58,7 @@ interface GameState {
   view: View;
   dockedPlanet: GalaxySeed;
   hyperspacePlanet: GalaxySeed;
+  previewPlanet: PlanetPreview | null;
   currentPlanetData: PlanetData;
   market: StockItem[];
   message: string;
@@ -88,7 +95,9 @@ interface GameState {
 interface GameContextType extends GameState {
   setScreen: (screen: Screen) => void;
   setHyperspacePlanet: (planet: GalaxySeed) => void;
-  findPlanetByName: (name: string) => GalaxySeed | null;
+  setPreviewPlanet: (preview: PlanetPreview | null) => void;
+  clearPreviewPlanet: () => void;
+  findPlanetByName: (name: string, options?: { navigateToShortRange?: boolean }) => GalaxySeed | null;
   updateSettings: (partial: Partial<GameSettings>) => void;
   setControlProfile: (profile: ControlProfileId) => void;
   setControlBinding: (action: ControlAction, binding: string) => void;
@@ -222,6 +231,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   const [view, setView] = useState<View>(View.DOCKED);
   const [dockedPlanet, setDockedPlanet] = useState<GalaxySeed>(initialDockedPlanet);
   const [hyperspacePlanet, setHyperspacePlanet] = useState<GalaxySeed>(initialDockedPlanet);
+  const [previewPlanet, setPreviewPlanet] = useState<PlanetPreview | null>(null);
   const [currentPlanetData, setCurrentPlanetData] = useState<PlanetData>(initialPlanetData);
   const [market, setMarket] = useState<StockItem[]>(initialMarket);
   const [message, setMessage] = useState<string>('');
@@ -1170,6 +1180,15 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       flip_stars(starsRef.current);
     }
 
+    if (
+      (screen === Screen.GALACTIC_CHART ||
+        screen === Screen.SHORT_RANGE_CHART ||
+        screen === Screen.PLANET_DATA) &&
+      prev === screen
+    ) {
+      setPreviewPlanet(null);
+    }
+
     if (screen === Screen.GALACTIC_CHART || screen === Screen.SHORT_RANGE_CHART) {
       setChartResetCounter(c => c + 1);
     }
@@ -1215,10 +1234,18 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     setHyperspacePlanet(planet);
   };
 
-  const findPlanetByName = (name: string): GalaxySeed | null => {
-    const targetName = name.toLowerCase();
+  const clearPreviewPlanet = useCallback(() => {
+    setPreviewPlanet(null);
+  }, []);
+
+  const findPlanetByName = (name: string, options?: { navigateToShortRange?: boolean }): GalaxySeed | null => {
+    const navigateToShortRange = options?.navigateToShortRange ?? true;
+    const targetName = name.trim().toLowerCase();
+    if (!targetName) return null;
+
     let foundPlanet: GalaxySeed | null = null;
     let foundGalaxyNum = -1;
+    let foundGalaxySeed: GalaxySeed | null = null;
 
     let searchGlx = { ...commander.galaxy };
     let searchGlxNum = commander.galaxyNumber;
@@ -1230,6 +1257,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         if (pName === targetName) {
           foundPlanet = { ...glx };
           foundGalaxyNum = searchGlxNum;
+          foundGalaxySeed = { ...searchGlx };
           break;
         }
         waggle_galaxy(glx);
@@ -1243,17 +1271,29 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       searchGlxNum = (searchGlxNum + 1) % 8;
     }
 
-    if (foundPlanet) {
+    if (foundPlanet && foundGalaxySeed) {
       if (foundGalaxyNum === commander.galaxyNumber) {
-        showTimedMessage(`TARGET: ${name}`);
+        setPreviewPlanet(null);
         setHyperspacePlanet(foundPlanet);
-        setScreen(Screen.SHORT_RANGE_CHART);
+        if (navigateToShortRange) {
+          showTimedMessage(`TARGET: ${name.trim().toUpperCase()}`);
+          setScreen(Screen.SHORT_RANGE_CHART);
+        }
       } else {
-        showTimedMessage(`TARGET: ${name} (GALAXY ${foundGalaxyNum + 1})`);
+        setPreviewPlanet({
+          planet: foundPlanet,
+          galaxyNumber: foundGalaxyNum,
+          galaxySeed: foundGalaxySeed,
+        });
+        if (navigateToShortRange) {
+          showTimedMessage(`PREVIEW: ${name.trim().toUpperCase()} (GALAXY ${foundGalaxyNum + 1})`);
+        }
       }
       return foundPlanet;
     } else {
-      showTimedMessage('UNKNOWN PLANET');
+      if (navigateToShortRange) {
+        showTimedMessage('UNKNOWN PLANET');
+      }
       return null;
     }
   };
@@ -1370,6 +1410,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         setCommander(saved.commander);
         setDockedPlanet(saved.dockedPlanet);
         setHyperspacePlanet(saved.hyperspacePlanet);
+        setPreviewPlanet(null);
         updatePlanetData(saved.dockedPlanet, saved.commander);
         setScreen(Screen.CMDR_STATUS);
         setView(View.DOCKED);
@@ -1420,6 +1461,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     commanderRef.current = save.commander;
     setDockedPlanet(save.dockedPlanet);
     setHyperspacePlanet(save.hyperspacePlanet);
+    setPreviewPlanet(null);
     updatePlanetData(save.dockedPlanet, save.commander);
 
     if (bundle.settings) {
@@ -1473,6 +1515,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     const initPlanet = find_planet(freshCommander.shipX, freshCommander.shipY, INITIAL_SEED);
     setDockedPlanet(initPlanet);
     setHyperspacePlanet(initPlanet);
+    setPreviewPlanet(null);
 
     const pData = generate_planet_data(initPlanet);
     setCurrentPlanetData(pData);
@@ -2175,6 +2218,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         view,
         dockedPlanet,
         hyperspacePlanet,
+        previewPlanet,
         currentPlanetData,
         market,
         message,
@@ -2208,6 +2252,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         showJumpHistory,
         setScreen,
         setHyperspacePlanet: handleSetHyperspacePlanet,
+        setPreviewPlanet,
+        clearPreviewPlanet,
         findPlanetByName,
         updateSettings,
         setControlProfile,

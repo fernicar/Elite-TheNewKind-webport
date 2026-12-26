@@ -51,7 +51,10 @@ export const StarChartView = ({ type }: ChartProps) => {
     commander,
     dockedPlanet,
     hyperspacePlanet,
+    previewPlanet,
     setHyperspacePlanet,
+    setPreviewPlanet,
+    clearPreviewPlanet,
     findPlanetByName,
     chartResetCounter,
     galacticHeatMap,
@@ -59,6 +62,15 @@ export const StarChartView = ({ type }: ChartProps) => {
     showJumpHistory,
     setScreen,
   } = useGame();
+
+  const isPreviewing = previewPlanet !== null;
+  const displayedGalaxyNumber = previewPlanet?.galaxyNumber ?? commander.galaxyNumber;
+  const displayedGalaxySeed = previewPlanet?.galaxySeed ?? commander.galaxy;
+  const activePlanet = previewPlanet?.planet ?? hyperspacePlanet;
+  const isOtherGalaxy = previewPlanet !== null && previewPlanet.galaxyNumber !== commander.galaxyNumber;
+  const previewGalaxyKey = previewPlanet?.galaxyNumber ?? null;
+  const previewPlanetRef = useRef(previewPlanet);
+  previewPlanetRef.current = previewPlanet;
   
   const [showSearch, setShowSearch] = useState(false);
   const [searchText, setSearchText] = useState("");
@@ -165,16 +177,17 @@ export const StarChartView = ({ type }: ChartProps) => {
       const nextXScale = nextYScale * 2;
       const centerX = dims.width / 2;
       const centerY = dims.height / 2;
+      const centerPlanet = previewPlanetRef.current?.planet ?? dockedPlanet;
 
       hasUserZoomedRef.current = false;
       setYScale(nextYScale);
       setOffset(clampOffset(
-        centerX - (dockedPlanet.d * nextXScale),
-        centerY - (dockedPlanet.b * nextYScale),
+        centerX - (centerPlanet.d * nextXScale),
+        centerY - (centerPlanet.b * nextYScale),
         nextYScale,
         dims
       ));
-  }, [type, dockedPlanet, chartResetCounter, clampOffset]);
+  }, [type, dockedPlanet, chartResetCounter, previewGalaxyKey, clampOffset]);
 
   // Adjust scale and offset cleanly if container dimensions update (e.g. initial mount measurement)
   useEffect(() => {
@@ -184,10 +197,11 @@ export const StarChartView = ({ type }: ChartProps) => {
             ? bounds.defaultGalacticYScale
             : bounds.shortRangeYScale;
           const defaultXScale = defaultScale * 2;
+          const centerPlanet = previewPlanetRef.current?.planet ?? dockedPlanet;
           setYScale(defaultScale);
           setOffset(clampOffset(
-            canvasDims.width / 2 - (dockedPlanet.d * defaultXScale),
-            canvasDims.height / 2 - (dockedPlanet.b * defaultScale),
+            canvasDims.width / 2 - (centerPlanet.d * defaultXScale),
+            canvasDims.height / 2 - (centerPlanet.b * defaultScale),
             defaultScale,
             canvasDims
           ));
@@ -265,7 +279,7 @@ export const StarChartView = ({ type }: ChartProps) => {
     ctx.fillRect(0, 0, width, height);
 
     if (galacticHeatMap) {
-        let glxMap: GalaxySeed = { ...commander.galaxy };
+        let glxMap: GalaxySeed = { ...displayedGalaxySeed };
         ctx.globalCompositeOperation = 'screen';
         const radius = Math.round(50 * yScale);
         for (let i = 0; i < 256; i++) {
@@ -311,7 +325,7 @@ export const StarChartView = ({ type }: ChartProps) => {
         ctx.globalCompositeOperation = 'source-over';
     }
 
-    let glx: GalaxySeed = { ...commander.galaxy }; 
+    let glx: GalaxySeed = { ...displayedGalaxySeed }; 
     
     // Draw Stars
     ctx.fillStyle = '#fff';
@@ -357,7 +371,7 @@ export const StarChartView = ({ type }: ChartProps) => {
         
         let firstPoint = true;
         for (const jump of commander.jumpHistory) {
-            if (jump.galaxy === commander.galaxyNumber) {
+            if (jump.galaxy === displayedGalaxyNumber) {
                 const px = (jump.d * xScale) + offset.x;
                 const py = (jump.b * yScale) + offset.y;
                 if (firstPoint) {
@@ -375,30 +389,32 @@ export const StarChartView = ({ type }: ChartProps) => {
         ctx.setLineDash([]); // Reset dash
     }
     
-    // Draw Crosshair (Target)
-    const targetX = (hyperspacePlanet.d * xScale) + offset.x;
-    const targetY = (hyperspacePlanet.b * yScale) + offset.y;
-    drawCrosshair(ctx, targetX, targetY, width, height);
-    
-    // Draw Fuel Circle (Docked Planet)
-    const dockedX = (dockedPlanet.d * xScale) + offset.x;
-    const dockedY = (dockedPlanet.b * yScale) + offset.y;
-    
-    // Fuel Radius:
-    // dist = 4 * sqrt(dx^2 + dy^2 / 4).
-    // For fuel F (70 = 7.0 LY): max dx = F / 4, max dy = F / 2.
-    // With xScale = 2 * yScale and 1:1 square canvas pixels:
-    // Screen Radius X = (F / 4) * xScale = (F / 2) * yScale = Screen Radius Y -> exact circle.
-    const fuelRadius = (commander.fuel / 4) * xScale;
-    
-    drawFuelCircle(ctx, dockedX, dockedY, fuelRadius);
+    // Draw Crosshair (Active / Preview Target)
+    const targetX = (activePlanet.d * xScale) + offset.x;
+    const targetY = (activePlanet.b * yScale) + offset.y;
+    drawCrosshair(ctx, targetX, targetY, width, height, isPreviewing ? '#fbbf24' : '#f00');
 
-  }, [type, commander, dockedPlanet, hyperspacePlanet, offset, galacticHeatMap, heatMapInfo, showJumpHistory, canvasDims, yScale]);
+    // Draw Fuel Circle (Docked Planet) only when viewing current galaxy
+    if (!isOtherGalaxy) {
+        const dockedX = (dockedPlanet.d * xScale) + offset.x;
+        const dockedY = (dockedPlanet.b * yScale) + offset.y;
 
-  const drawCrosshair = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) => {
+        // Fuel Radius:
+        // dist = 4 * sqrt(dx^2 + dy^2 / 4).
+        // For fuel F (70 = 7.0 LY): max dx = F / 4, max dy = F / 2.
+        // With xScale = 2 * yScale and 1:1 square canvas pixels:
+        // Screen Radius X = (F / 4) * xScale = (F / 2) * yScale = Screen Radius Y -> exact circle.
+        const fuelRadius = (commander.fuel / 4) * xScale;
+
+        drawFuelCircle(ctx, dockedX, dockedY, fuelRadius);
+    }
+
+  }, [type, commander, dockedPlanet, activePlanet, displayedGalaxySeed, displayedGalaxyNumber, isPreviewing, isOtherGalaxy, offset, galacticHeatMap, heatMapInfo, showJumpHistory, canvasDims, yScale]);
+
+  const drawCrosshair = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, color: string) => {
       if (x < -40 || x > width + 40 || y < -40 || y > height + 40) return;
-      
-      ctx.strokeStyle = '#f00'; // Red
+
+      ctx.strokeStyle = color;
       ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.moveTo(x - 24, y);
@@ -485,7 +501,7 @@ export const StarChartView = ({ type }: ChartProps) => {
       
       let bestDist = 10000;
       let bestPlanet = null;
-      let glx = { ...commander.galaxy };
+      let glx = { ...displayedGalaxySeed };
       
       const chartXScale = yScale * 2;
       const chartYScale = yScale;
@@ -509,7 +525,11 @@ export const StarChartView = ({ type }: ChartProps) => {
       }
       
       if (bestPlanet) {
-          setHyperspacePlanet(bestPlanet);
+          if (previewPlanet) {
+              setPreviewPlanet({ ...previewPlanet, planet: bestPlanet });
+          } else {
+              setHyperspacePlanet(bestPlanet);
+          }
       }
   };
 
@@ -545,14 +565,25 @@ export const StarChartView = ({ type }: ChartProps) => {
         {/* Header */}
         <div className="shrink-0 w-full flex justify-center items-center gap-2.5 px-2 py-[2px] bg-black z-10 border-b border-green-700">
             <h2 className="text-yellow-400 uppercase font-bold">
-                {type === 'GALACTIC' ? `Galactic Chart ${commander.galaxyNumber + 1}` : 'Short Range Chart'}
+                {type === 'GALACTIC' ? `Galactic Chart ${displayedGalaxyNumber + 1}` : 'Short Range Chart'}
             </h2>
-            <button 
-                onClick={() => setShowSearch(true)}
-                className="bg-green-900 text-white border border-green-500 hover:bg-green-700 uppercase px-2"
-            >
-                Find
-            </button>
+            {isPreviewing ? (
+                <button
+                    type="button"
+                    onClick={clearPreviewPlanet}
+                    className="bg-black text-amber-300 border border-amber-500 hover:bg-amber-900/50 uppercase px-2"
+                >
+                    Back
+                </button>
+            ) : (
+                <button
+                    type="button"
+                    onClick={() => setShowSearch(true)}
+                    className="bg-green-900 text-white border border-green-500 hover:bg-green-700 uppercase px-2"
+                >
+                    Find
+                </button>
+            )}
         </div>
         
         {/* Canvas Viewport (strictly below the header line and above the footer) */}
@@ -595,7 +626,11 @@ export const StarChartView = ({ type }: ChartProps) => {
         
         {/* Footer */}
         <div className="shrink-0 w-full flex justify-center bg-black text-green-500 z-10 border-t border-green-700">
-            <span>{capitalise_name(name_planet(hyperspacePlanet))} {(calc_distance(dockedPlanet, hyperspacePlanet)/10).toFixed(1)} LY</span>
+            {isOtherGalaxy ? (
+                <span className="text-amber-300">{capitalise_name(name_planet(activePlanet))} (GALAXY {displayedGalaxyNumber + 1})</span>
+            ) : (
+                <span>{capitalise_name(name_planet(activePlanet))} {(calc_distance(dockedPlanet, activePlanet)/10).toFixed(1)} LY</span>
+            )}
         </div>
     </div>
   );

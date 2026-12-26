@@ -160,45 +160,138 @@ export const MarketPricesView = () => {
 
 // --- Planet Data Screen ---
 export const PlanetDataView = () => {
-  const { hyperspacePlanet, dockedPlanet } = useGame();
-  
-  const pData = generate_planet_data(hyperspacePlanet);
-  const pName = name_planet(hyperspacePlanet);
-  const dist = calc_distance(dockedPlanet, hyperspacePlanet);
-  
+  const { hyperspacePlanet, dockedPlanet, commander, previewPlanet, clearPreviewPlanet, findPlanetByName } = useGame();
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [searchError, setSearchError] = useState('');
+
+  const isPreviewing = previewPlanet !== null;
+  const activePlanet = previewPlanet?.planet ?? hyperspacePlanet;
+  const isOtherGalaxy = previewPlanet !== null && previewPlanet.galaxyNumber !== commander.galaxyNumber;
+
+  const pData = generate_planet_data(activePlanet);
+  const pName = name_planet(activePlanet);
+  const dist = calc_distance(dockedPlanet, activePlanet);
+
   const economyText = [
     "Rich Indust", "Average Indust", "Poor Indust", "Mainly Indust",
     "Mainly Agricult", "Rich Agricult", "Average Agricult", "Poor Agricult"
   ];
-  
+
   const govtText = [
     "Anarchy", "Feudal", "Multi-Government", "Dictatorship",
     "Communist", "Confederacy", "Democracy", "Corporate State"
   ];
 
-  const description = describe_planet(hyperspacePlanet);
+  const description = describe_planet(activePlanet);
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetName = searchText.trim();
+    if (!targetName) return;
+
+    const found = findPlanetByName(targetName, { navigateToShortRange: false });
+    if (found) {
+      setSearchError('');
+      setSearchText('');
+      setShowSearch(false);
+    } else {
+      setSearchError('UNKNOWN PLANET');
+    }
+  };
 
   return (
-    <div className="w-full h-full font-mono text-green-500 uppercase text-[24px] leading-none overflow-y-auto">
-      <h2 className="text-center text-yellow-400 border-b border-green-700">
-        DATA ON {capitalise_name(pName)}
-      </h2>
-      
-      <div className="grid grid-cols-[2fr_3fr] gap-x-[1px]">
-        <div className="text-right">Distance:</div><div>{(dist / 10).toFixed(1)} LY</div>
-        <div className="text-right">Economy:</div><div>{economyText[pData.economy]}</div>
-        <div className="text-right">Government:</div><div>{govtText[pData.government]}</div>
-        <div className="text-right">Tech Level:</div><div>{pData.techlevel + 1}</div>
-        <div className="text-right">Population:</div><div>{(pData.population / 10).toFixed(1)} B {describe_inhabitants(hyperspacePlanet)}</div>
-        <div className="text-right">Gross Prod:</div><div>{pData.productivity} M CR</div>
-        <div className="text-right">Avg Radius:</div><div>{pData.radius} km</div>
+    <div className="w-full h-full relative font-mono text-green-500 uppercase text-[24px] leading-none flex flex-col">
+      <div className="shrink-0 w-full flex justify-center items-center gap-2.5 px-2 py-[2px] border-b border-green-700">
+        <h2 className="text-yellow-400">
+          DATA ON {capitalise_name(pName)}
+        </h2>
+        {isPreviewing ? (
+          <button
+            type="button"
+            onClick={clearPreviewPlanet}
+            className="bg-black text-amber-300 border border-amber-500 hover:bg-amber-900/50 uppercase px-2"
+          >
+            Back
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchError('');
+              setSearchText('');
+              setShowSearch(true);
+            }}
+            className="bg-green-900 text-white border border-green-500 hover:bg-green-700 uppercase px-2"
+          >
+            Find
+          </button>
+        )}
       </div>
-        
-      <div className="mt-[1px]">
-        <span className="normal-case text-justify text-white">
+
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="grid grid-cols-[2fr_3fr] gap-x-[1px]">
+          <div className="text-right">Distance:</div>
+          <div className={isOtherGalaxy ? 'text-amber-300' : ''}>
+            {isOtherGalaxy ? `N/A (GALAXY ${previewPlanet.galaxyNumber + 1})` : `${(dist / 10).toFixed(1)} LY`}
+          </div>
+          <div className="text-right">Economy:</div><div>{economyText[pData.economy]}</div>
+          <div className="text-right">Government:</div><div>{govtText[pData.government]}</div>
+          <div className="text-right">Tech Level:</div><div>{pData.techlevel + 1}</div>
+          <div className="text-right">Population:</div><div>{(pData.population / 10).toFixed(1)} B {describe_inhabitants(activePlanet)}</div>
+          <div className="text-right">Gross Prod:</div><div>{pData.productivity} M CR</div>
+          <div className="text-right">Avg Radius:</div><div>{pData.radius} km</div>
+        </div>
+
+        <div className="mt-[1px]">
+          <span className="normal-case text-justify text-white">
             {description}
-        </span>
+          </span>
+        </div>
       </div>
+
+      {showSearch && (
+        <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black border border-green-500 shadow-2xl z-20 w-64">
+          <form onSubmit={handleSearchSubmit} className="flex flex-col gap-[1px]">
+            <label className="text-green-500 text-center border-b border-green-700">PLANET NAME?</label>
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                if (searchError) setSearchError('');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setShowSearch(false);
+                  setSearchError('');
+                }
+              }}
+              className="bg-green-900 text-white border-b border-green-600 font-mono uppercase outline-none focus:border-green-400 w-full text-center"
+              autoFocus
+            />
+            {searchError && (
+              <div className="text-red-400 text-center border-b border-green-700">{searchError}</div>
+            )}
+            <div className="flex justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSearch(false);
+                  setSearchError('');
+                }}
+                className="text-red-500 hover:text-red-400 uppercase w-1/2 border-r border-green-700"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="text-green-400 hover:text-green-300 uppercase font-bold w-1/2">
+                Search
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
