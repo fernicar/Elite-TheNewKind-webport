@@ -926,7 +926,7 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
       { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
       { code: 'AA/WIRE', name: 'RETRO VISUALS', badgeColor: 'text-white', desc: 'Anti-Alias OFF drops to 0.5x chunky pixels. Wireframe renders a white Sun circle and monochrome launch/dock/jump tunnels.' },
-      { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline VT323, Tech Mono (Share Tech Mono), and System monospace across UI and dashboard labels.' },
+      { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline Tech Mono (Share Tech Mono) and System monospace across UI and dashboard labels.' },
       { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
       { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
       { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, GitHub source, and QUIT. In LAND mode battle-only slots stay hidden.' },

@@ -130,7 +130,7 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
 };
 
 export const DEFAULT_CONTROLS_CONFIG: ControlsConfig = {
-  activeProfile: 'CLASSIC',
+  activeProfile: 'STRAFE',
   profiles: {
     CLASSIC: { ...DEFAULT_PROFILES.CLASSIC },
     NO_STRAFE: { ...DEFAULT_PROFILES.NO_STRAFE },

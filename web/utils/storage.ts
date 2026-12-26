@@ -112,9 +112,8 @@ export interface GameSettings {
   scanlines: number;
 }
 
-export const FONT_STYLE_LABELS = ['VT323', 'Tech Mono', 'System'] as const;
+export const FONT_STYLE_LABELS = ['Tech Mono', 'System'] as const;
 export const FONT_STYLE_STACKS = [
-  "'VT323', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
   "'Share Tech Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
   "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 ] as const;

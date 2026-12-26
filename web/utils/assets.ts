@@ -32,7 +32,6 @@ const FILENAMES: Record<string, string> = {
 };
 
 const FONT_FILES: { path: string; family: string }[] = [
-  { path: 'fonts/VT323-Regular.ttf', family: 'VT323' },
   { path: 'fonts/ShareTechMono-Regular.ttf', family: 'Share Tech Mono' },
 ];
 
