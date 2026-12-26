@@ -135,18 +135,18 @@ export const detectTouchDevice = (): boolean => {
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   graphics: 0,
   antiAlias: 1,
-  planetStyle: 0,
+  planetStyle: 2,
   planetDesc: 0,
   instantDock: 0,
-  galacticHeatMap: false,
+  galacticHeatMap: true,
   heatMapInfo: 0,
-  showJumpHistory: false,
-  svgDashboard: false,
+  showJumpHistory: true,
+  svgDashboard: true,
   bgmVolume: 50,
   sfxVolume: 70,
   touchControls: false,
   fontStyle: 0,
-  scanlines: 0,
+  scanlines: 3,
 };
 
 const getDefaultSettings = (): GameSettings => ({
