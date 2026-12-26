@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
-import { Screen, View, Equipment } from './types';
+import { Screen, View, Equipment, Condition } from './types';
 import { 
   CommanderStatusView, 
   MarketPricesView, 
@@ -22,6 +22,43 @@ import { assetManager, AssetKeys } from './utils/assets';
 import { SHIP_DATA } from './data/shipData';
 import { matchesBinding, ControlAction } from './utils/controls';
 import { FONT_STYLE_STACKS } from './utils/storage';
+import { calc_distance } from './utils/planet';
+
+const GITHUB_REPO_URL = 'https://github.com/fernicar/Elite-TheNewKind-webport';
+
+const IconRollLeft = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5" />
+  </svg>
+);
+
+const IconRollRight = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+    <path d="M21 3v5h-5" />
+  </svg>
+);
+
+const IconStrafeLeft = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M19 12H5" />
+    <path d="m11 6-6 6 6 6" />
+  </svg>
+);
+
+const IconStrafeRight = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 12h14" />
+    <path d="m13 6 6 6-6 6" />
+  </svg>
+);
+
+const IconGitHub = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="currentColor" aria-hidden="true">
+    <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+  </svg>
+);
 
 // --- Break Pattern Animation ---
 const BreakPattern = () => {
@@ -931,6 +968,8 @@ const KeycapSvg = ({ color, active }: { color: FunctionButtonColor; active: bool
 
 const FunctionButton = ({
   label,
+  icon,
+  ariaLabel,
   onClick,
   active,
   color = 'green',
@@ -941,6 +980,8 @@ const FunctionButton = ({
   onHoldEnd,
 }: {
   label: string;
+  icon?: React.ReactNode;
+  ariaLabel?: string;
   onClick?: () => void;
   active?: boolean;
   color?: FunctionButtonColor;
@@ -1011,6 +1052,7 @@ const FunctionButton = ({
     <button
       type="button"
       disabled={disabled}
+      aria-label={ariaLabel}
       style={isHold ? { touchAction: 'none', ...classicStyle } : classicStyle}
       className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden
         ${useSvgKeys
@@ -1028,13 +1070,13 @@ const FunctionButton = ({
     >
       {useSvgKeys && <KeycapSvg color={color} active={isActive} />}
       <span
-        className={`relative z-10 px-0.5 ${
+        className={`relative z-10 px-0.5 flex items-center justify-center ${
           useSvgKeys
             ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
             : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
         }`}
       >
-        {label.split('\n').map((line, i, arr) => (
+        {icon ?? label.split('\n').map((line, i, arr) => (
           <React.Fragment key={i}>
             {line}
             {i < arr.length - 1 && <br />}
@@ -1297,7 +1339,8 @@ const CONTINUOUS_ACTIONS: ControlAction[] = [
 
 const GameInterface = () => {
   const { 
-      setScreen, currentScreen, view, commander, flightMode, flightStateRef, targetIndex, missileArmed, dockingPermission, invincible,
+      setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition,
+      flightMode, flightStateRef, targetIndex, missileArmed, dockingPermission, invincible,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
       loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
       cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatToggleInvincible,
@@ -1494,10 +1537,19 @@ const GameInterface = () => {
   );
 
   // Build the 10 persistent blue slots (5 left/top + 5 right/bottom)
-  const renderBlueHold = (key: string, label: string, action: ControlAction, color: FunctionButtonColor = 'blue') => (
+  const renderBlueHold = (
+    key: string,
+    label: string,
+    action: ControlAction,
+    color: FunctionButtonColor = 'blue',
+    icon?: React.ReactNode,
+    ariaLabel?: string
+  ) => (
     <FunctionButton
       key={key}
       label={label}
+      icon={icon}
+      ariaLabel={ariaLabel}
       color={color}
       holdAction={action}
       onHoldStart={handlePanelHoldStart}
@@ -1505,19 +1557,75 @@ const GameInterface = () => {
     />
   );
 
-  const renderBlueTap = (key: string, label: string, onClick: () => void, color: FunctionButtonColor = 'blue') => (
-    <FunctionButton key={key} label={label} color={color} onClick={onClick} />
+  const renderBlueTap = (
+    key: string,
+    label: string,
+    onClick: () => void,
+    color: FunctionButtonColor = 'blue',
+    icon?: React.ReactNode,
+    ariaLabel?: string
+  ) => (
+    <FunctionButton key={key} label={label} icon={icon} ariaLabel={ariaLabel} color={color} onClick={onClick} />
   );
 
-  const renderUnmButton = (key: string) => (
-    <FunctionButton
-      key={key}
-      label="UNM"
-      color={missileArmed ? 'amber' : hasTarget ? 'cyan' : 'blueDim'}
-      disabled={!hasTarget && !missileArmed}
-      onClick={unarmMissile}
-    />
-  );
+  const hyperspaceDist = calc_distance(dockedPlanet, hyperspacePlanet);
+  const canHyperspace = !autoPilot && hyperspaceDist > 0 && commander.fuel >= hyperspaceDist;
+  const hasGalDrive = commander.equipment.includes(Equipment.GAL_DRIVE);
+  const canGalacticJump = !autoPilot && hyperspaceDist === 0 && hasGalDrive;
+  const openGitHub = () => {
+    window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const renderUnmOrHyprButton = (key: string) => {
+    if (hasTarget || missileArmed) {
+      return (
+        <FunctionButton
+          key={key}
+          label="UNM"
+          color={missileArmed ? 'amber' : 'cyan'}
+          onClick={unarmMissile}
+        />
+      );
+    }
+    if (condition === Condition.GREEN) {
+      if (canHyperspace) {
+        return (
+          <FunctionButton
+            key={key}
+            label="HYPR"
+            color="cyan"
+            onClick={hyperspace}
+          />
+        );
+      }
+      if (canGalacticJump) {
+        return (
+          <FunctionButton
+            key={key}
+            label="GAL"
+            color="amber"
+            onClick={galacticHyperspace}
+          />
+        );
+      }
+      return (
+        <FunctionButton
+          key={key}
+          label="HYPR"
+          color="blueDim"
+          disabled
+        />
+      );
+    }
+    return (
+      <FunctionButton
+        key={key}
+        label="UNM"
+        color="blueDim"
+        disabled
+      />
+    );
+  };
 
   const renderLockButton = (key: string) => (
     <LockGestureButton
@@ -1586,9 +1694,9 @@ const GameInterface = () => {
         renderBlueTap('lb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue'),
       ]
     : [
-        renderBlueHold('lb-rlt', 'RLT', 'rollLeft'),
-        renderBlueHold('lb-slt', 'SLT', 'strafeLeft'),
-        isLandingMode ? blankBlueButton('lb-unm-off') : renderUnmButton('lb-unm'),
+        renderBlueHold('lb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left'),
+        renderBlueHold('lb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left'),
+        isLandingMode ? blankBlueButton('lb-unm-off') : renderUnmOrHyprButton('lb-unm'),
         renderSpdButton('lb-spdp', 'SPD+', 2, increaseSpeed),
         renderSpdButton('lb-spdm', 'SPD-', -2, decreaseSpeed),
       ];
@@ -1599,12 +1707,12 @@ const GameInterface = () => {
         renderBlueTap('rb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue'),
         renderBlueTap('rb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue'),
         renderBlueTap('rb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue'),
-        renderBlueTap('rb-d-eqip', 'EQIP', () => setScreen(Screen.EQUIP_SHIP), 'blue'),
-        renderBlueTap('rb-d-lnch', 'LNCH', launch, 'amber'),
+        renderBlueTap('rb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source'),
+        renderBlueTap('rb-d-quit', 'QUIT', resetGame, 'red'),
       ]
     : [
-        renderBlueHold('rb-rrt', 'RRT', 'rollRight'),
-        renderBlueHold('rb-srt', 'SRT', 'strafeRight'),
+        renderBlueHold('rb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right'),
+        renderBlueHold('rb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right'),
         isLandingMode ? blankBlueButton('rb-ecm-off') : renderBlueTap('rb-ecm', 'ECM', activateECM),
         isLandingMode ? blankBlueButton('rb-lck-off') : renderLockButton('rb-lck'),
         renderFireOrDockButton('rb-fire'),
@@ -1643,10 +1751,10 @@ const GameInterface = () => {
   );
 
   // Portrait Bottom Panel (2x5 = 10 persistent blue slots):
-  // Flight Row 1: RLT | RRT | SPD+ | UNM | ECM
-  // Flight Row 2: SLT | SRT | SPD- | LCK | FIRE (or PERM/DOCK in LANDING)
+  // Flight Row 1: Roll Left | Roll Right | SPD+ | UNM/HYPR | ECM
+  // Flight Row 2: Strafe Left | Strafe Right | SPD- | LCK | FIRE (or PERM/DOCK in LANDING)
   // Docked Row 1: SAVE | LOAD | SHARE | IMP | SET
-  // Docked Row 2: KEYS | DOCS | 3D | EQIP | LNCH
+  // Docked Row 2: KEYS | DOCS | 3D | GitHub | QUIT
   const portraitSpacecraftControls = (
       <div className="grid grid-cols-5 grid-rows-2 gap-[1px] w-full h-full min-h-0 min-w-0">
           {isDocked ? (
@@ -1660,19 +1768,19 @@ const GameInterface = () => {
                   {renderBlueTap('pb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue')}
                   {renderBlueTap('pb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue')}
                   {renderBlueTap('pb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue')}
-                  {renderBlueTap('pb-d-eqip', 'EQIP', () => setScreen(Screen.EQUIP_SHIP), 'blue')}
-                  {renderBlueTap('pb-d-lnch', 'LNCH', launch, 'amber')}
+                  {renderBlueTap('pb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source')}
+                  {renderBlueTap('pb-d-quit', 'QUIT', resetGame, 'red')}
               </>
           ) : (
               <>
-                  {renderBlueHold('pb-rlt', 'RLT', 'rollLeft')}
-                  {renderBlueHold('pb-rrt', 'RRT', 'rollRight')}
+                  {renderBlueHold('pb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left')}
+                  {renderBlueHold('pb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right')}
                   {renderSpdButton('pb-spdp', 'SPD+', 2, increaseSpeed)}
-                  {isLandingMode ? blankBlueButton('pb-unm-off') : renderUnmButton('pb-unm')}
+                  {isLandingMode ? blankBlueButton('pb-unm-off') : renderUnmOrHyprButton('pb-unm')}
                   {isLandingMode ? blankBlueButton('pb-ecm-off') : renderBlueTap('pb-ecm', 'ECM', activateECM)}
 
-                  {renderBlueHold('pb-slt', 'SLT', 'strafeLeft')}
-                  {renderBlueHold('pb-srt', 'SRT', 'strafeRight')}
+                  {renderBlueHold('pb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left')}
+                  {renderBlueHold('pb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right')}
                   {renderSpdButton('pb-spdm', 'SPD-', -2, decreaseSpeed)}
                   {isLandingMode ? blankBlueButton('pb-lck-off') : renderLockButton('pb-lck')}
                   {renderFireOrDockButton('pb-fire')}

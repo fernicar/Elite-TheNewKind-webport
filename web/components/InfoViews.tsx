@@ -749,6 +749,7 @@ interface DashboardDocItem {
   name: string;
   badgeColor: string;
   desc: string;
+  icon?: React.ReactNode;
 }
 
 const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
@@ -787,11 +788,47 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
     items: [
       { code: 'RADAR TAP', name: 'DISARM / MODE', badgeColor: 'text-red-400', desc: 'Tap the red scanner to disarm an armed missile. If no missile is armed, it toggles Battle / Landing mode.' },
       { code: 'MODE / MOUSE', name: 'TOP-LEFT BADGES', badgeColor: 'text-cyan-400', desc: 'Battle/Landing button and Mouse lock indicator sit above the scanner. Landing softens steering for fine docking alignment.' },
-      { code: 'RLT/RRT', name: 'ROLL THRUSTERS', badgeColor: 'text-blue-400', desc: 'Hold to roll left or right. In Landing mode, roll matches the spinning Coriolis/Dodec station.' },
-      { code: 'SLT/SRT', name: 'STRAFE THRUSTERS', badgeColor: 'text-blue-400', desc: 'Hold to sidestep left or right for sliding cleanly into the docking slot or dodging fire.' },
+      {
+        code: 'RLT/RRT',
+        name: 'ROLL THRUSTERS',
+        badgeColor: 'text-blue-400',
+        desc: 'Hold to roll left or right. In Landing mode, roll matches the spinning Coriolis/Dodec station.',
+        icon: (
+          <span className="inline-flex items-center gap-0.5 align-middle">
+            <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            <span>/</span>
+            <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </span>
+        ),
+      },
+      {
+        code: 'SLT/SRT',
+        name: 'STRAFE THRUSTERS',
+        badgeColor: 'text-blue-400',
+        desc: 'Hold to sidestep left or right for sliding cleanly into the docking slot or dodging fire.',
+        icon: (
+          <span className="inline-flex items-center gap-0.5 align-middle">
+            <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M19 12H5" />
+              <path d="m11 6-6 6 6 6" />
+            </svg>
+            <span>/</span>
+            <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="m13 6 6 6-6 6" />
+            </svg>
+          </span>
+        ),
+      },
       { code: 'SPD+/SPD-', name: 'THROTTLE GESTURE', badgeColor: 'text-blue-400', desc: 'Tap for +2 or -2 speed. Hold and drag up or down to scrub smoothly to any speed (0-40).' },
       { code: 'LCK/MIS', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'Tap to lock a hostile and arm a missile (tap again to fire). Slide up and hold to cycle non-hostiles every 1s without arming.' },
-      { code: 'UNM', name: 'CLEAR / DISARM', badgeColor: 'text-amber-400', desc: 'Clears the active target lock or disarms a locked missile.' },
+      { code: 'UNM/HYPR/GAL', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Clears a target lock or disarms a missile. When unlocked in GREEN condition, switches to HYPR for a reachable selected planet, or amber GAL when no other planet is selected and a Galactic Hyperdrive is fitted.' },
       { code: 'FIRE/PERM', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'Fires lasers in Battle mode. In Landing mode requests docking permission (PERM/OK), or toggles Auto-Dock (DOCK/STOP) when equipped.' },
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
       { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
@@ -799,7 +836,7 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline VT323, Tech Mono (Share Tech Mono), and System monospace across UI and dashboard labels.' },
       { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
       { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
-      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, EQIP, and LNCH. In LAND mode battle-only slots stay hidden.' },
+      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, GitHub source, and QUIT. In LAND mode battle-only slots stay hidden.' },
       { code: 'SHARE/IMP', name: '.JSON BACKUP', badgeColor: 'text-cyan-400', desc: 'Menu rows 1-2 share/export or import .json bundles containing your commander save, settings, and control bindings.' },
     ],
   },
@@ -844,8 +881,10 @@ export const DashboardDocsView = () => {
             </div>
             {section.items.map((item) => (
               <div key={item.code} className="border-b border-green-950">
-                <div className="flex items-baseline gap-1 text-[22px] leading-none">
-                  <span className={`${item.badgeColor} font-bold shrink-0`}>[{item.code}]</span>
+                <div className="flex items-center gap-1 text-[22px] leading-none">
+                  <span className={`${item.badgeColor} font-bold shrink-0 inline-flex items-center gap-0.5`}>
+                    [{item.icon ?? item.code}]
+                  </span>
                   <span className="text-green-400 font-bold">{item.name}</span>
                 </div>
                 <div className="normal-case text-white text-[20px] leading-none">
