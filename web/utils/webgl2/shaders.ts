@@ -392,6 +392,7 @@ precision highp float;
 
 in vec2 vLocal;
 uniform float uTime;
+uniform int uWireframe;
 
 out vec4 fragColor;
 
@@ -415,6 +416,34 @@ float noise2D(vec2 p) {
 void main() {
   float d = length(vLocal);
   if (d > 1.0) discard;
+
+  if (uWireframe == 1) {
+    // Classic crisp white wireframe Sun circle (matches planet style 0 + occludes stars inside)
+    float coreRadius = 0.56;
+    if (d > coreRadius + 0.08) discard;
+
+    float fw = max(fwidth(d), 0.002);
+    float rim = 1.0 - smoothstep(fw * 0.6, fw * 2.4, abs(d - coreRadius));
+
+    if (d > coreRadius) {
+      if (rim <= 0.01) discard;
+      fragColor = vec4(vec3(rim), rim);
+      return;
+    }
+
+    // Subtle classic Elite flickering horizontal solar shimmer inside the crisp white disc
+    float innerRim = (1.0 - smoothstep(fw * 0.6, fw * 2.0, abs(d - coreRadius * 0.78))) * 0.3;
+    float scan = sin(vLocal.y * 85.0);
+    float flicker = noise2D(vec2(floor(vLocal.y * 14.0), floor(uTime * 10.0)));
+    float chord = sqrt(max(0.0, coreRadius * coreRadius - vLocal.y * vLocal.y));
+    float barMask = step(abs(vLocal.x), chord * (0.45 + 0.48 * flicker));
+    float bars = step(0.55, scan) * barMask * 0.22;
+
+    float bright = clamp(max(rim, max(innerRim, bars)), 0.0, 1.0);
+    // Solid black interior occludes stars behind the Sun disc
+    fragColor = vec4(vec3(bright), 1.0);
+    return;
+  }
 
   float angle = atan(vLocal.y, vLocal.x);
   float rays = noise2D(vec2(angle * 4.5, uTime * 0.35)) * 0.14 +

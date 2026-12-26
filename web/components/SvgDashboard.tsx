@@ -28,12 +28,13 @@ const CY = 30;
 const CR = 24;
 
 export const SvgDashboard = () => {
-  const { flightState, commander, universe, targetIndex, ecmActive, condition, currentScreen } = useGame();
+  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen } = useGame();
 
   // Refs synced with latest game state for 60fps zero-re-render RAF updates
   const flightStateRef = useRef(flightState);
   const commanderRef = useRef(commander);
   const targetIndexRef = useRef(targetIndex);
+  const missileArmedRef = useRef(missileArmed);
   const ecmActiveRef = useRef(ecmActive);
   const conditionRef = useRef(condition);
   const currentScreenRef = useRef(currentScreen);
@@ -41,6 +42,7 @@ export const SvgDashboard = () => {
   useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
   useEffect(() => { commanderRef.current = commander; }, [commander]);
   useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
+  useEffect(() => { missileArmedRef.current = missileArmed; }, [missileArmed]);
   useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
   useEffect(() => { conditionRef.current = condition; }, [condition]);
   useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
@@ -127,7 +129,7 @@ export const SvgDashboard = () => {
         if (i >= 4 - cmdr.missiles) {
           const isActive = i === 4 - cmdr.missiles;
           let fill = '#22ee55';
-          if (isActive && tIndex !== null) {
+          if (isActive && tIndex !== null && missileArmedRef.current) {
             fill = checkTargetLocked(univ[tIndex]) ? '#ff2a2a' : '#ffd426';
           }
           slot.setAttribute('fill', fill);
@@ -474,22 +476,22 @@ export const SvgDashboard = () => {
         ))}
 
         {/* ================= CENTER CONSOLE ================= */}
-        {/* Condition / Safe Annunciator (Top-Left of Scanner) */}
-        <g transform="translate(125, 25)">
-          <circle cx="0" cy="0" r="16.5" fill="#141a24" stroke="#475569" strokeWidth="1.2" />
-          <circle ref={condRingRef} cx="0" cy="0" r="13.5" fill="#090d14" stroke="#38bdf8" strokeWidth="1.5" />
-          <circle ref={condLampRef} cx="0" cy="0" r="11.5" fill="#112a36" />
+        {/* Condition / Safe Annunciator (Bottom-Right, directly below the blue compass) */}
+        <g transform="translate(388, 141)">
+          <circle cx="0" cy="0" r="14.5" fill="#141a24" stroke="#475569" strokeWidth="1.2" />
+          <circle ref={condRingRef} cx="0" cy="0" r="11.5" fill="#090d14" stroke="#38bdf8" strokeWidth="1.4" />
+          <circle ref={condLampRef} cx="0" cy="0" r="9.5" fill="#112a36" />
           {/* Specular glass glint */}
-          <ellipse cx="-3.5" cy="-4.5" rx="3.8" ry="2" fill="#ffffff" opacity="0.25" transform="rotate(-25 -3.5 -4.5)" />
+          <ellipse cx="-3" cy="-3.8" rx="3.2" ry="1.7" fill="#ffffff" opacity="0.25" transform="rotate(-25 -3 -3.8)" />
           <text
             ref={safeTextRef}
             x="0"
-            y="7"
+            y="6"
             textAnchor="middle"
             fill="#e0f7ff"
             fontFamily="monospace"
             fontWeight="bold"
-            fontSize="21"
+            fontSize="18"
             filter="url(#svgGlow)"
           >
             S

@@ -1,0 +1,1790 @@
+
+import React, { useEffect, useState } from 'react';
+import { GameProvider, useGame } from './context/GameContext';
+import { Screen, View, Equipment } from './types';
+import { 
+  CommanderStatusView, 
+  MarketPricesView, 
+  PlanetDataView, 
+  InventoryView,
+  EquipShipView,
+  OptionsView,
+  RemapKeysView,
+  DashboardDocsView,
+  MissionView
+} from './components/InfoViews';
+import { StarChartView } from './components/StarCharts';
+import { Dashboard } from './components/Dashboard';
+import { SpaceView } from './components/SpaceView';
+import { ModelViewer } from './components/ModelViewer';
+import { soundManager, Snd } from './utils/sound';
+import { assetManager, AssetKeys } from './utils/assets';
+import { SHIP_DATA } from './data/shipData';
+import { matchesBinding, ControlAction } from './utils/controls';
+
+// --- Break Pattern Animation ---
+const BreakPattern = () => {
+    const { breakPatternKind, settings } = useGame();
+    const isWireframe = settings.graphics === 1;
+    const antiAliasEnabled = settings.antiAlias === 1;
+    const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        let rafId = 0;
+        const startTime = performance.now();
+        const duration = breakPatternKind === 'GALACTIC' ? 2400 : 1800;
+
+        // Deterministic streaks/sparks for consistent retro-modern crispness
+        const streaks = Array.from({ length: 42 }, (_, i) => {
+            const angle = (i / 42) * Math.PI * 2 + ((i * 1.618) % 0.4);
+            const radiusOffset = 0.25 + ((i * 37) % 100) / 100;
+            const speed = 0.7 + ((i * 53) % 100) / 110;
+            return { angle, radiusOffset, speed };
+        });
+
+        const drawFrame = (now: number) => {
+            const elapsed = now - startTime;
+            const rawT = Math.min(1, Math.max(0, elapsed / duration));
+
+            const rect = canvas.getBoundingClientRect();
+            const cssW = Math.max(1, Math.round(rect.width));
+            const cssH = Math.max(1, Math.round(rect.height));
+            const renderScale = antiAliasEnabled ? Math.min(2, window.devicePixelRatio || 1) : 0.5;
+            const targetW = Math.max(1, Math.round(cssW * renderScale));
+            const targetH = Math.max(1, Math.round(cssH * renderScale));
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
+            }
+
+            ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+            ctx.imageSmoothingEnabled = antiAliasEnabled;
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, cssW, cssH);
+
+            const cx = cssW * 0.5;
+            const cy = cssH * 0.5;
+            const baseScale = Math.max(cssW, cssH);
+
+            if (breakPatternKind === 'GALACTIC') {
+                // Intergalactic spiral-galaxy wormhole vortex (solid nebula vs crisp vector wireframe)
+                const ease = rawT < 0.5
+                    ? 2 * rawT * rawT
+                    : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+                const spin = rawT * Math.PI * 3.8 + ease * 1.4;
+                const pulse = Math.sin(rawT * Math.PI);
+
+                if (!isWireframe) {
+                    const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, baseScale * (0.45 + ease * 0.4));
+                    bgGrad.addColorStop(0, `rgba(255, 240, 190, ${(0.25 + pulse * 0.6).toFixed(2)})`);
+                    bgGrad.addColorStop(0.22, `rgba(255, 110, 220, ${(0.18 + pulse * 0.36).toFixed(2)})`);
+                    bgGrad.addColorStop(0.5, `rgba(45, 95, 255, ${(0.14 + pulse * 0.28).toFixed(2)})`);
+                    bgGrad.addColorStop(0.8, `rgba(28, 8, 65, ${(0.25 + pulse * 0.3).toFixed(2)})`);
+                    bgGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = bgGrad;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+
+                // Swirling logarithmic spiral galaxy arms pulling past the camera
+                const armCount = 4;
+                const dotsPerArm = 36;
+                for (let arm = 0; arm < armCount; arm++) {
+                    const armOffset = (arm / armCount) * Math.PI * 2;
+                    if (isWireframe) {
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.35 + pulse * 0.5).toFixed(2)})`;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                    }
+                    for (let j = 0; j < dotsPerArm; j++) {
+                        const f = j / dotsPerArm;
+                        const flow = ((f + rawT * 1.55) % 1);
+                        const radius = Math.pow(flow, 1.75) * baseScale * 0.78;
+                        const twist = armOffset + spin + (1 - flow) * 4.4;
+                        const jitter = isWireframe ? 0 : Math.sin(arm * 17 + j * 9.3) * 0.14;
+                        const px = cx + Math.cos(twist + jitter) * radius;
+                        const py = cy + Math.sin(twist + jitter) * radius;
+
+                        if (isWireframe) {
+                            if (j === 0 || flow < 0.04) ctx.moveTo(px, py);
+                            else ctx.lineTo(px, py);
+                        } else {
+                            const sz = 1.2 + flow * 3.4 + (j % 5 === 0 ? 1.4 : 0);
+                            const alpha = Math.min(1, flow * 2.2) * (0.45 + 0.55 * (1 - Math.abs(flow - 0.7)));
+                            const color = arm % 4 === 0
+                                ? `rgba(255, 225, 120, ${alpha.toFixed(2)})`
+                                : arm % 4 === 1
+                                ? `rgba(95, 240, 255, ${alpha.toFixed(2)})`
+                                : arm % 4 === 2
+                                ? `rgba(255, 120, 245, ${alpha.toFixed(2)})`
+                                : `rgba(145, 165, 255, ${alpha.toFixed(2)})`;
+                            ctx.fillStyle = color;
+                            ctx.beginPath();
+                            ctx.arc(px, py, sz, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                    if (isWireframe) ctx.stroke();
+                }
+
+                // High-energy warp streaks
+                ctx.lineCap = isWireframe ? 'butt' : 'round';
+                for (let i = 0; i < streaks.length; i++) {
+                    const s = streaks[i];
+                    const a = s.angle + spin * 0.48;
+                    const travel = ((rawT * 3.4 * s.speed + s.radiusOffset) % 1);
+                    const r0 = Math.pow(travel, 2.0) * baseScale * 0.76;
+                    const r1 = r0 + 18 + travel * 92;
+                    const x0 = cx + Math.cos(a) * r0;
+                    const y0 = cy + Math.sin(a) * r0;
+                    const x1 = cx + Math.cos(a) * r1;
+                    const y1 = cy + Math.sin(a) * r1;
+
+                    if (isWireframe) {
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.3 + travel * 0.7).toFixed(2)})`;
+                        ctx.lineWidth = 1;
+                    } else {
+                        const palette = ['255,255,255', '255,215,105', '90,245,255', '255,115,245'];
+                        ctx.strokeStyle = `rgba(${palette[i % 4]}, ${(0.3 + travel * 0.7).toFixed(2)})`;
+                        ctx.lineWidth = 1.2 + travel * 2.6;
+                    }
+                    ctx.beginPath();
+                    ctx.moveTo(x0, y0);
+                    ctx.lineTo(x1, y1);
+                    ctx.stroke();
+                }
+
+                // Counter-rotating hexagonal / circular wormhole aperture rings
+                const ringCount = 14;
+                for (let i = 0; i < ringCount; i++) {
+                    const z = ((1 - rawT * 3.2 + i / ringCount) % 1 + 1) % 1;
+                    const invZ = 1 / (0.11 + z * 1.4);
+                    const r = invZ * baseScale * 0.105;
+                    const alpha = Math.min(1, (1 - z) * 1.45) * Math.min(1, z * 7 + 0.12);
+                    const dir = i % 2 === 0 ? 1 : -1;
+                    const rot = dir * spin * 0.75 + i * 0.35;
+
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    ctx.rotate(rot);
+                    if (isWireframe) {
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+                        ctx.lineWidth = 1;
+                    } else {
+                        ctx.strokeStyle = i % 3 === 0
+                            ? `rgba(255, 220, 110, ${alpha.toFixed(2)})`
+                            : i % 3 === 1
+                            ? `rgba(80, 240, 255, ${alpha.toFixed(2)})`
+                            : `rgba(255, 115, 255, ${alpha.toFixed(2)})`;
+                        ctx.lineWidth = Math.max(1.1, invZ * 0.65);
+                    }
+
+                    ctx.beginPath();
+                    const sides = i % 2 === 0 ? 6 : 16;
+                    for (let k = 0; k <= sides; k++) {
+                        const ka = (k / sides) * Math.PI * 2;
+                        const rr = sides === 6 ? r : r * (k % 2 === 0 ? 1 : 0.92);
+                        const px = Math.cos(ka) * rr;
+                        const py = Math.sin(ka) * rr;
+                        if (k === 0) ctx.moveTo(px, py);
+                        else ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Bright expanding core ring near emergence
+                if (rawT > 0.55) {
+                    const emerge = (rawT - 0.55) / 0.45;
+                    const ringR = emerge * baseScale * 0.92;
+                    ctx.strokeStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(Math.sin(emerge * Math.PI) * 0.95).toFixed(2)})`
+                        : `rgba(255, 248, 220, ${(Math.sin(emerge * Math.PI) * 0.9).toFixed(2)})`;
+                    ctx.lineWidth = isWireframe ? 2 : 3 + emerge * 10;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // Star-birth flash entering the next galaxy
+                const flash = Math.pow(Math.max(0, 1 - Math.abs(rawT - 0.88) / 0.17), 1.8);
+                if (flash > 0.01) {
+                    ctx.fillStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(flash * 0.72).toFixed(2)})`
+                        : `rgba(255, 248, 230, ${(flash * 0.82).toFixed(2)})`;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+            } else if (breakPatternKind === 'HYPERSPACE') {
+                // Concentric spinning warp rings + starlight streaks (classic white circles in wireframe!)
+                const spin = rawT * Math.PI * 2.4;
+                if (!isWireframe) {
+                    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, baseScale * 0.65);
+                    grad.addColorStop(0, `rgba(180, 240, 255, ${0.45 * Math.sin(rawT * Math.PI)})`);
+                    grad.addColorStop(0.35, `rgba(90, 40, 180, ${0.28 * Math.sin(rawT * Math.PI)})`);
+                    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+
+                // Radial warp streaks
+                ctx.lineCap = isWireframe ? 'butt' : 'round';
+                for (let i = 0; i < streaks.length; i++) {
+                    const s = streaks[i];
+                    const a = s.angle + (isWireframe ? 0 : spin * 0.35);
+                    const travel = ((rawT * 2.6 * s.speed + s.radiusOffset) % 1);
+                    const r0 = Math.pow(travel, 2.2) * baseScale * 0.72;
+                    const r1 = r0 + 14 + travel * 68;
+                    const x0 = cx + Math.cos(a) * r0;
+                    const y0 = cy + Math.sin(a) * r0;
+                    const x1 = cx + Math.cos(a) * r1;
+                    const y1 = cy + Math.sin(a) * r1;
+
+                    if (isWireframe) {
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${(0.25 + travel * 0.75).toFixed(2)})`;
+                        ctx.lineWidth = 1;
+                    } else {
+                        const hue = i % 3 === 0 ? '255,255,255' : i % 3 === 1 ? '80,235,255' : '235,110,255';
+                        ctx.strokeStyle = `rgba(${hue}, ${(0.25 + travel * 0.75).toFixed(2)})`;
+                        ctx.lineWidth = 1 + travel * 2.2;
+                    }
+                    ctx.beginPath();
+                    ctx.moveTo(x0, y0);
+                    ctx.lineTo(x1, y1);
+                    ctx.stroke();
+                }
+
+                // Expanding rings (pure circles in wireframe to honor 1984 Elite break pattern!)
+                const ringCount = isWireframe ? 16 : 12;
+                for (let i = 0; i < ringCount; i++) {
+                    const z = ((1 - rawT * 2.8 + i / ringCount) % 1 + 1) % 1;
+                    const invZ = 1 / (0.14 + z * 1.45);
+                    const r = invZ * baseScale * 0.11;
+                    const alpha = Math.min(1, (1 - z) * 1.35) * Math.min(1, z * 6 + 0.1);
+
+                    if (isWireframe) {
+                        ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+                        ctx.lineWidth = 1.25;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                        ctx.stroke();
+                    } else {
+                        const rot = spin + i * 0.25;
+                        const hue = i % 2 === 0 ? '100,240,255' : '255,140,255';
+                        ctx.save();
+                        ctx.translate(cx, cy);
+                        ctx.rotate(rot);
+                        ctx.strokeStyle = `rgba(${hue}, ${alpha.toFixed(2)})`;
+                        ctx.lineWidth = Math.max(1, invZ * 0.55);
+                        ctx.beginPath();
+                        const sides = 12;
+                        for (let k = 0; k <= sides; k++) {
+                            const ka = (k / sides) * Math.PI * 2;
+                            const rr = r * (k % 2 === 0 ? 1 : 0.94);
+                            const px = Math.cos(ka) * rr;
+                            const py = Math.sin(ka) * rr;
+                            if (k === 0) ctx.moveTo(px, py);
+                            else ctx.lineTo(px, py);
+                        }
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+
+                // Flash peak
+                const flash = Math.pow(Math.max(0, 1 - Math.abs(rawT - 0.88) / 0.16), 2);
+                if (flash > 0.01) {
+                    ctx.fillStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(flash * 0.6).toFixed(2)})`
+                        : `rgba(220, 245, 255, ${(flash * 0.65).toFixed(2)})`;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+            } else if (breakPatternKind === 'LAUNCH') {
+                // Accelerating out of station airlock: octagonal bay frames rushing past + guide rails
+                const accel = rawT * rawT;
+                const bayCount = 10;
+                const travelDist = rawT * 4.5 + accel * 2.5;
+                const roll = rawT * 0.18;
+
+                if (!isWireframe) {
+                    const slotGlow = ctx.createRadialGradient(cx, cy, 4, cx, cy, baseScale * (0.18 + accel * 0.45));
+                    slotGlow.addColorStop(0, `rgba(170, 235, 255, ${(0.35 + accel * 0.5).toFixed(2)})`);
+                    slotGlow.addColorStop(0.5, `rgba(255, 180, 70, ${(0.12 * (1 - rawT)).toFixed(2)})`);
+                    slotGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = slotGlow;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate(roll);
+
+                // Perspective guide rails
+                const railAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+                for (let rIdx = 0; rIdx < railAngles.length; rIdx++) {
+                    const ra = railAngles[rIdx];
+                    ctx.strokeStyle = isWireframe
+                        ? 'rgba(255, 255, 255, 0.55)'
+                        : rIdx % 2 === 0 ? 'rgba(255, 185, 50, 0.55)' : 'rgba(60, 220, 255, 0.45)';
+                    ctx.lineWidth = isWireframe ? 1 : 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(Math.cos(ra) * 14, Math.sin(ra) * 10);
+                    ctx.lineTo(Math.cos(ra) * baseScale * 0.85, Math.sin(ra) * baseScale * 0.85);
+                    ctx.stroke();
+                }
+
+                // Rushing rectangular-octagonal bay frames
+                for (let i = 0; i < bayCount; i++) {
+                    const z = ((1 - travelDist * 0.42 + i / bayCount) % 1 + 1) % 1;
+                    const invZ = 1 / (0.12 + z * 1.3);
+                    const hw = invZ * cssW * 0.14;
+                    const hh = invZ * cssH * 0.095;
+                    const ch = Math.min(hw, hh) * 0.22;
+                    const alpha = Math.min(1, (1 - z) * 1.5) * (0.25 + (1 - z) * 0.75);
+
+                    ctx.strokeStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${alpha.toFixed(2)})`
+                        : i % 3 === 0
+                        ? `rgba(255, 195, 70, ${alpha.toFixed(2)})`
+                        : `rgba(110, 225, 255, ${(alpha * 0.85).toFixed(2)})`;
+                    ctx.lineWidth = isWireframe ? 1.1 : Math.max(1, invZ * 0.6);
+
+                    ctx.beginPath();
+                    ctx.moveTo(-hw + ch, -hh);
+                    ctx.lineTo(hw - ch, -hh);
+                    ctx.lineTo(hw, -hh + ch);
+                    ctx.lineTo(hw, hh - ch);
+                    ctx.lineTo(hw - ch, hh);
+                    ctx.lineTo(-hw + ch, hh);
+                    ctx.lineTo(-hw, hh - ch);
+                    ctx.lineTo(-hw, -hh + ch);
+                    ctx.closePath();
+                    ctx.stroke();
+
+                    // Airlock marker ticks on sides
+                    ctx.strokeStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(alpha * 0.75).toFixed(2)})`
+                        : `rgba(255, 140, 40, ${(alpha * 0.7).toFixed(2)})`;
+                    ctx.beginPath();
+                    ctx.moveTo(-hw, 0);
+                    ctx.lineTo(-hw + hw * 0.12, 0);
+                    ctx.moveTo(hw, 0);
+                    ctx.lineTo(hw - hw * 0.12, 0);
+                    ctx.stroke();
+                }
+
+                // Exit slot aperture expanding toward camera at end
+                const slotSize = (0.08 + accel * 0.9) * baseScale * 0.45;
+                ctx.strokeStyle = `rgba(255, 255, 255, ${(0.9 - rawT * 0.3).toFixed(2)})`;
+                ctx.lineWidth = isWireframe ? 1.5 : 2 + rawT * 2;
+                ctx.strokeRect(-slotSize, -slotSize * 0.38, slotSize * 2, slotSize * 0.76);
+
+                ctx.restore();
+
+                // Speed sparks
+                ctx.lineCap = isWireframe ? 'butt' : 'round';
+                for (let i = 0; i < 24; i++) {
+                    const s = streaks[i];
+                    const travel = ((rawT * 3.1 * s.speed + s.radiusOffset) % 1);
+                    const r0 = Math.pow(travel, 2.0) * baseScale * 0.7;
+                    const r1 = r0 + 10 + travel * 44;
+                    ctx.strokeStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(0.3 + travel * 0.65).toFixed(2)})`
+                        : i % 2 === 0
+                        ? `rgba(255, 225, 150, ${(0.3 + travel * 0.65).toFixed(2)})`
+                        : `rgba(180, 240, 255, ${(0.25 + travel * 0.65).toFixed(2)})`;
+                    ctx.lineWidth = isWireframe ? 1 : 1 + travel * 1.4;
+                    ctx.beginPath();
+                    ctx.moveTo(cx + Math.cos(s.angle) * r0, cy + Math.sin(s.angle) * r0);
+                    ctx.lineTo(cx + Math.cos(s.angle) * r1, cy + Math.sin(s.angle) * r1);
+                    ctx.stroke();
+                }
+
+                // Burst flash into open space
+                const exitFlash = Math.pow(Math.max(0, (rawT - 0.78) / 0.22), 1.8);
+                if (exitFlash > 0.01) {
+                    ctx.fillStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${(exitFlash * 0.5).toFixed(2)})`
+                        : `rgba(210, 240, 255, ${(exitFlash * 0.55).toFixed(2)})`;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+            } else {
+                // 'DOCK': Smoothly decelerating inward into docking bay (solid colored vs pure vector wireframe)
+                const decel = 1 - Math.pow(1 - rawT, 2.4);
+                const bayCount = 11;
+                const travelDist = decel * 3.6;
+                const roll = (1 - decel) * 0.25;
+
+                if (!isWireframe) {
+                    const bayGlow = ctx.createRadialGradient(cx, cy, 4, cx, cy, baseScale * (0.22 + decel * 0.35));
+                    bayGlow.addColorStop(0, `rgba(110, 255, 175, ${(0.28 + decel * 0.25).toFixed(2)})`);
+                    bayGlow.addColorStop(0.55, `rgba(255, 175, 55, ${(0.12 + decel * 0.12).toFixed(2)})`);
+                    bayGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    ctx.fillStyle = bayGlow;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.rotate(roll);
+
+                // Corridor alignment rails
+                for (const sign of [-1, 1]) {
+                    ctx.strokeStyle = isWireframe
+                        ? 'rgba(255, 255, 255, 0.6)'
+                        : 'rgba(60, 255, 150, 0.5)';
+                    ctx.lineWidth = isWireframe ? 1 : 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(sign * 22, -10);
+                    ctx.lineTo(sign * baseScale * 0.72, -baseScale * 0.32);
+                    ctx.moveTo(sign * 22, 10);
+                    ctx.lineTo(sign * baseScale * 0.72, baseScale * 0.32);
+                    ctx.stroke();
+                }
+
+                // Approaching docking corridor rings
+                for (let i = 0; i < bayCount; i++) {
+                    const z = ((1 - travelDist * 0.42 + i / bayCount) % 1 + 1) % 1;
+                    const invZ = 1 / (0.14 + z * 1.4);
+                    const hw = invZ * cssW * 0.15;
+                    const hh = invZ * cssH * 0.1;
+                    const ch = Math.min(hw, hh) * 0.28;
+                    const alpha = Math.min(1, (1 - z) * 1.35) * (0.3 + (1 - z) * 0.7);
+
+                    ctx.strokeStyle = isWireframe
+                        ? `rgba(255, 255, 255, ${alpha.toFixed(2)})`
+                        : i % 3 === 0
+                        ? `rgba(75, 255, 155, ${alpha.toFixed(2)})`
+                        : i % 3 === 1
+                        ? `rgba(75, 225, 255, ${(alpha * 0.85).toFixed(2)})`
+                        : `rgba(255, 195, 70, ${(alpha * 0.75).toFixed(2)})`;
+                    ctx.lineWidth = isWireframe ? 1.1 : Math.max(1, invZ * 0.62);
+
+                    ctx.beginPath();
+                    ctx.moveTo(-hw + ch, -hh);
+                    ctx.lineTo(hw - ch, -hh);
+                    ctx.lineTo(hw, -hh + ch);
+                    ctx.lineTo(hw, hh - ch);
+                    ctx.lineTo(hw - ch, hh);
+                    ctx.lineTo(-hw + ch, hh);
+                    ctx.lineTo(-hw, hh - ch);
+                    ctx.lineTo(-hw, -hh + ch);
+                    ctx.closePath();
+                    ctx.stroke();
+
+                    // Corner docking beacon markers
+                    const dotR = Math.max(1.2, invZ * 0.9);
+                    for (const sx of [-1, 1]) {
+                        for (const sy of [-1, 1]) {
+                            const bx = sx * (hw - ch * 0.5);
+                            const by = sy * (hh - ch * 0.5);
+                            if (isWireframe) {
+                                ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+                                ctx.strokeRect(bx - dotR, by - dotR, dotR * 2, dotR * 2);
+                            } else {
+                                ctx.fillStyle = `rgba(160, 255, 200, ${alpha.toFixed(2)})`;
+                                ctx.beginPath();
+                                ctx.arc(bx, by, dotR, 0, Math.PI * 2);
+                                ctx.fill();
+                            }
+                        }
+                    }
+                }
+
+                // Far landing pad gate
+                const gateScale = 0.25 + decel * 0.4;
+                const gw = cssW * 0.16 * gateScale;
+                const gh = cssH * 0.11 * gateScale;
+                ctx.strokeStyle = isWireframe
+                    ? 'rgba(255, 255, 255, 0.9)'
+                    : 'rgba(130, 255, 185, 0.85)';
+                ctx.lineWidth = isWireframe ? 1.4 : 2;
+                ctx.strokeRect(-gw, -gh, gw * 2, gh * 2);
+
+                ctx.restore();
+
+                // Soft bay-lock fade as clamps engage
+                const clampFade = Math.pow(Math.max(0, (rawT - 0.82) / 0.18), 1.6);
+                if (clampFade > 0.01) {
+                    ctx.fillStyle = isWireframe
+                        ? `rgba(0, 0, 0, ${(clampFade * 0.65).toFixed(2)})`
+                        : `rgba(20, 45, 32, ${(clampFade * 0.7).toFixed(2)})`;
+                    ctx.fillRect(0, 0, cssW, cssH);
+                }
+            }
+
+            if (rawT < 1) {
+                rafId = window.requestAnimationFrame(drawFrame);
+            }
+        };
+
+        rafId = window.requestAnimationFrame(drawFrame);
+        return () => window.cancelAnimationFrame(rafId);
+    }, [breakPatternKind, isWireframe, antiAliasEnabled]);
+
+    return (
+        <div className="w-full h-full bg-black flex items-center justify-center overflow-hidden relative">
+            <canvas ref={canvasRef} className={`w-full h-full block ${antiAliasEnabled ? '' : 'pixelated'}`} />
+        </div>
+    );
+};
+
+// --- Scaler Component ---
+const Scaler = ({ children }: { children: (isLandscape: boolean) => React.ReactNode }) => {
+  const [scale, setScale] = useState(1);
+  const [isLandscape, setIsLandscape] = useState(true);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
+      const landscape = winW >= winH;
+      setIsLandscape(landscape);
+
+      const logicalW = landscape ? 667 : 375;
+      const logicalH = landscape ? 375 : 667;
+
+      const scaleFactor = Math.min(winW / logicalW, winH / logicalH);
+      setScale(scaleFactor);
+    };
+
+    window.addEventListener('resize', handleResize);
+    handleResize();
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  const logicalW = isLandscape ? 667 : 375;
+  const logicalH = isLandscape ? 375 : 667;
+
+  return (
+    <div className="w-screen h-screen bg-black flex items-center justify-center overflow-hidden">
+      <div 
+        style={{ 
+          width: `${logicalW}px`, 
+          height: `${logicalH}px`, 
+          transform: `scale(${scale})`,
+          transformOrigin: 'center center'
+        }} 
+        className={`bg-black flex ${isLandscape ? 'flex-row' : 'flex-col'} relative`}
+      >
+        {children(isLandscape)}
+      </div>
+    </div>
+  );
+};
+
+// --- Viewport Component ---
+const MainViewport = () => {
+  const { currentScreen, message, introShipId, loadGame, setScreen } = useGame();
+
+  let content;
+  let showDashboard = true;
+
+  switch (currentScreen) {
+    case Screen.INTRO_ONE:
+      showDashboard = false;
+      content = (
+        <div className="w-full h-full relative bg-black font-mono text-[22px] leading-tight">
+          <SpaceView />
+          <div className="absolute inset-0 flex flex-col items-center justify-between py-2 px-1 text-center pointer-events-none">
+              <div className="animate-pulse">
+                 {assetManager.getImage(AssetKeys.LOGO) ? (
+                     <img src={assetManager.getSrc(AssetKeys.LOGO)} alt="ELITE" className="pixelated w-[56%] mx-auto" />
+                 ) : (
+                     <div className="text-yellow-400 text-[54px] font-bold" style={{ textShadow: "4px 4px 0px #aa0000" }}>ELITE</div>
+                 )}
+              </div>
+              <div className="flex flex-col items-center gap-0.5 bg-black/55 px-2 py-1 pointer-events-auto">
+                  <p className="text-white text-[18px]">Original Game (C) I.Bell & D.Braben.</p>
+                  <p className="text-white text-[18px]">Re-engineered by C.J.Pinder.</p>
+                  <p className="text-yellow-400 text-[22px] font-bold mt-0.5">
+                    Load New Commander (
+                    <button type="button" onClick={loadGame} className="underline hover:text-white px-0.5">Y</button>
+                    /
+                    <button type="button" onClick={() => setScreen(Screen.INTRO_TWO)} className="underline hover:text-white px-0.5">N</button>
+                    )?
+                  </p>
+              </div>
+          </div>
+        </div>
+      );
+      break;
+    case Screen.INTRO_TWO:
+        showDashboard = false;
+        const shipName = SHIP_DATA[introShipId]?.name || "Ship";
+        content = (
+            <div
+                className="w-full h-full relative bg-black font-mono text-[22px] leading-tight cursor-pointer"
+                onClick={() => {
+                    soundManager.playMusic(Snd.ELITE_THEME, true);
+                    setScreen(Screen.CMDR_STATUS);
+                }}
+            >
+                <SpaceView />
+                <div className="absolute inset-0 flex flex-col items-center justify-between py-2 px-1 text-center pointer-events-none">
+                     {assetManager.getImage(AssetKeys.LOGO) ? (
+                         <img src={assetManager.getSrc(AssetKeys.LOGO)} alt="ELITE" className="pixelated h-10 mx-auto opacity-90" />
+                     ) : (
+                         <div className="text-yellow-400 text-[40px] font-bold">ELITE</div>
+                     )}
+                    <div className="text-center pointer-events-none flex flex-col bg-black/55 px-2 py-1">
+                        <p className="text-white font-bold text-[24px]">{shipName}</p>
+                        <p className="text-yellow-400 animate-pulse text-[20px]">Press Fire or Space, Commander.</p>
+                    </div>
+                </div>
+            </div>
+        );
+        break;
+    case Screen.CMDR_STATUS:
+      content = <CommanderStatusView />;
+      break;
+    case Screen.MARKET_PRICES:
+      content = <MarketPricesView />;
+      break;
+    case Screen.PLANET_DATA:
+      content = <PlanetDataView />;
+      break;
+    case Screen.INVENTORY:
+      content = <InventoryView />;
+      break;
+    case Screen.EQUIP_SHIP:
+      content = <EquipShipView />;
+      break;
+    case Screen.OPTIONS:
+      content = <OptionsView />;
+      break;
+    case Screen.REMAP_KEYS:
+      content = <RemapKeysView />;
+      break;
+    case Screen.MODEL_VIEWER:
+      showDashboard = false;
+      content = <ModelViewer />;
+      break;
+    case Screen.DASHBOARD_DOCS:
+      content = <DashboardDocsView />;
+      break;
+    case Screen.MISSION:
+      content = <MissionView />;
+      break;
+    case Screen.GALACTIC_CHART:
+      content = <StarChartView type="GALACTIC" />;
+      break;
+    case Screen.SHORT_RANGE_CHART:
+      content = <StarChartView type="SHORT_RANGE" />;
+      break;
+    case Screen.FRONT_VIEW:
+    case Screen.REAR_VIEW:
+    case Screen.LEFT_VIEW:
+    case Screen.RIGHT_VIEW:
+      content = (
+        <div className="w-full h-full flex items-center justify-center bg-black relative">
+          <SpaceView />
+        </div>
+      );
+      break;
+    case Screen.BREAK_PATTERN:
+      content = <BreakPattern />;
+      break;
+    case Screen.GAME_OVER:
+      showDashboard = false;
+      content = (
+          <div className="w-full h-full relative bg-black font-mono text-[24px] leading-none">
+              <SpaceView />
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none bg-black/30">
+                  <div className="text-yellow-400 text-[48px] font-bold uppercase" style={{ textShadow: "0 0 10px red" }}>GAME OVER</div>
+                  <p className="text-white animate-pulse mt-[1px]">Press Space to Restart</p>
+              </div>
+          </div>
+      );
+      break;
+    default:
+      content = <div className="text-red-500">Screen Not Implemented: {currentScreen}</div>;
+  }
+
+  return (
+    <div className="relative w-full h-full bg-black overflow-hidden flex flex-col">
+      <div className={`relative w-full ${showDashboard ? 'h-[72%]' : 'h-full'} overflow-hidden`}>
+          {content}
+      </div>
+      
+      {showDashboard && (
+        <div className="relative w-full h-[28%] bg-[#220000] border-t border-gray-800 z-10">
+            <Dashboard />
+        </div>
+      )}
+
+      {message && (
+        <div className="absolute top-[20%] w-full text-center pointer-events-none z-40">
+          <span className="bg-red-900 text-white border border-red-500 uppercase font-bold text-[24px] shadow-[0_0_10px_red]">{message}</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+type FunctionButtonColor = 'green' | 'blue' | 'blueDim' | 'red' | 'gray' | 'amber' | 'cyan';
+
+interface KeycapPalette {
+  face: string;
+  faceActive: string;
+  top: string;
+  left: string;
+  right: string;
+  bottom: string;
+  rim: string;
+  rimActive: string;
+  highlight: string;
+  text: string;
+  textActive: string;
+}
+
+const KEYCAP_PALETTES: Record<FunctionButtonColor, KeycapPalette> = {
+  green: {
+    face: '#16241a',
+    faceActive: '#14532d',
+    top: '#2a4733',
+    left: '#1e3324',
+    right: '#0c160f',
+    bottom: '#09100b',
+    rim: '#2d7a46',
+    rimActive: '#4ade80',
+    highlight: 'rgba(134, 239, 172, 0.22)',
+    text: 'text-green-400',
+    textActive: 'text-white',
+  },
+  blue: {
+    face: '#111d30',
+    faceActive: '#1e3a8a',
+    top: '#223b61',
+    left: '#182b47',
+    right: '#0a1220',
+    bottom: '#070d17',
+    rim: '#2c64b5',
+    rimActive: '#93c5fd',
+    highlight: 'rgba(147, 197, 253, 0.22)',
+    text: 'text-blue-200',
+    textActive: 'text-white',
+  },
+  blueDim: {
+    face: '#0b121e',
+    faceActive: '#0b121e',
+    top: '#142033',
+    left: '#0f1827',
+    right: '#060a12',
+    bottom: '#04070c',
+    rim: '#192a44',
+    rimActive: '#192a44',
+    highlight: 'rgba(100, 140, 200, 0.10)',
+    text: 'text-blue-900',
+    textActive: 'text-blue-900',
+  },
+  red: {
+    face: '#541414',
+    faceActive: '#b91c1c',
+    top: '#872424',
+    left: '#6a1a1a',
+    right: '#340b0b',
+    bottom: '#240707',
+    rim: '#d14343',
+    rimActive: '#fca5a5',
+    highlight: 'rgba(252, 165, 165, 0.26)',
+    text: 'text-red-100',
+    textActive: 'text-white',
+  },
+  amber: {
+    face: '#3f2607',
+    faceActive: '#b45309',
+    top: '#6e430c',
+    left: '#523109',
+    right: '#261604',
+    bottom: '#1c1002',
+    rim: '#d97706',
+    rimActive: '#fde68a',
+    highlight: 'rgba(253, 230, 138, 0.26)',
+    text: 'text-amber-300',
+    textActive: 'text-white',
+  },
+  cyan: {
+    face: '#0b2b36',
+    faceActive: '#0e7490',
+    top: '#155064',
+    left: '#103b4a',
+    right: '#061a21',
+    bottom: '#041217',
+    rim: '#22b8cf',
+    rimActive: '#a5f3fc',
+    highlight: 'rgba(165, 243, 252, 0.26)',
+    text: 'text-cyan-200',
+    textActive: 'text-white',
+  },
+  gray: {
+    face: '#242428',
+    faceActive: '#52525b',
+    top: '#3f3f46',
+    left: '#2f2f35',
+    right: '#151518',
+    bottom: '#0e0e10',
+    rim: '#6b7280',
+    rimActive: '#e4e4e7',
+    highlight: 'rgba(228, 228, 231, 0.20)',
+    text: 'text-white',
+    textActive: 'text-white',
+  },
+};
+
+const getClassicKeyStyle = (color: FunctionButtonColor, active: boolean): React.CSSProperties => {
+  const p = KEYCAP_PALETTES[color];
+  return {
+    backgroundColor: active ? p.faceActive : p.face,
+    borderStyle: 'solid',
+    borderWidth: '3px',
+    borderTopColor: active ? p.bottom : p.top,
+    borderLeftColor: active ? p.bottom : p.left,
+    borderRightColor: active ? p.top : p.right,
+    borderBottomColor: active ? p.rimActive : p.bottom,
+    boxShadow: active
+      ? `inset 0 2px 0 ${p.bottom}, inset 0 -1px 0 ${p.rimActive}`
+      : `inset 0 1px 0 ${p.highlight}, inset 0 0 0 1px ${p.rim}`,
+  };
+};
+
+const KeycapSvg = ({ color, active }: { color: FunctionButtonColor; active: boolean }) => {
+  const p = KEYCAP_PALETTES[color];
+  const fy = active ? 18 : 11;
+  const fh = 68;
+  const faceBottom = fy + fh;
+
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      className="absolute inset-0 w-full h-full pointer-events-none"
+    >
+      {/* Recessed key well housing */}
+      <rect x="0" y="0" width="100" height="100" fill="#060608" />
+      <rect x="2" y="2" width="96" height="96" rx="4" ry="4" fill="#0b0c10" stroke="#181a20" strokeWidth="1.5" />
+
+      {/* 3D sculpted beveled keycap skirt */}
+      <polygon points={`4,6 96,6 90,${fy} 10,${fy}`} fill={active ? p.bottom : p.top} />
+      <polygon points={`4,6 10,${fy} 10,${faceBottom} 4,94`} fill={p.left} />
+      <polygon points={`96,6 90,${fy} 90,${faceBottom} 96,94`} fill={p.right} />
+      <polygon points={`4,94 96,94 90,${faceBottom} 10,${faceBottom}`} fill={p.bottom} />
+
+      {/* Top keycap face */}
+      <rect
+        x="10"
+        y={fy}
+        width="80"
+        height={fh}
+        rx="4"
+        ry="4"
+        fill={active ? p.faceActive : p.face}
+        stroke={active ? p.rimActive : p.rim}
+        strokeWidth="2"
+      />
+
+      {/* Subtle top-edge concave dish highlight */}
+      <line
+        x1="15"
+        y1={fy + 4}
+        x2="85"
+        y2={fy + 4}
+        stroke={p.highlight}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      {/* Subtle lower edge shadow crease */}
+      <line
+        x1="15"
+        y1={faceBottom - 3.5}
+        x2="85"
+        y2={faceBottom - 3.5}
+        stroke="rgba(0,0,0,0.45)"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+};
+
+const FunctionButton = ({
+  label,
+  onClick,
+  active,
+  color = 'green',
+  className = '',
+  disabled = false,
+  holdAction,
+  onHoldStart,
+  onHoldEnd,
+}: {
+  label: string;
+  onClick?: () => void;
+  active?: boolean;
+  color?: FunctionButtonColor;
+  className?: string;
+  disabled?: boolean;
+  holdAction?: ControlAction;
+  onHoldStart?: (action: ControlAction) => void;
+  onHoldEnd?: (action: ControlAction) => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const isActive = Boolean(active || pressed);
+
+  const baseColor =
+    color === 'red' ? 'bg-red-950 border-red-600 text-red-100' :
+    color === 'amber' ? 'bg-amber-950 border-amber-500 text-amber-300' :
+    color === 'cyan' ? 'bg-cyan-950 border-cyan-400 text-cyan-300' :
+    color === 'blue' ? 'bg-slate-950 border-blue-700 text-blue-300' :
+    color === 'blueDim' ? 'bg-slate-950 border-blue-950 text-blue-900' :
+    color === 'gray' ? 'bg-gray-900 border-gray-700 text-white' :
+    'bg-zinc-900 border-green-900 text-green-600';
+
+  const activeColor =
+    color === 'green' ? 'bg-green-900 text-white border-green-400' :
+    color === 'red' ? 'bg-red-700 text-white border-red-300' :
+    color === 'amber' ? 'bg-amber-700 text-white border-amber-200' :
+    color === 'cyan' ? 'bg-cyan-800 text-white border-cyan-200' :
+    color === 'blue' ? 'bg-blue-800 text-white border-blue-300' :
+    baseColor;
+
+  const palette = KEYCAP_PALETTES[color];
+  const isHold = Boolean(holdAction && onHoldStart && onHoldEnd && !disabled);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (!isHold || !holdAction || !onHoldStart) return;
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    setPressed(true);
+    onHoldStart(holdAction);
+  };
+
+  const handlePointerRelease = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!isHold || !holdAction || !onHoldEnd) return;
+    if (pointerIdRef.current !== e.pointerId) return;
+    pointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    setPressed(false);
+    onHoldEnd(holdAction);
+  };
+
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(color, isActive) : undefined;
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      style={isHold ? { touchAction: 'none', ...classicStyle } : classicStyle}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden
+        ${useSvgKeys
+          ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
+          : `${isActive ? palette.textActive : palette.text}`}
+        ${disabled ? 'cursor-default' : 'cursor-pointer'}
+        select-none ${className}
+      `}
+      onMouseDown={(e) => { e.preventDefault(); }}
+      onPointerDown={isHold ? handlePointerDown : undefined}
+      onPointerUp={isHold ? handlePointerRelease : undefined}
+      onPointerCancel={isHold ? handlePointerRelease : undefined}
+      onLostPointerCapture={isHold ? handlePointerRelease : undefined}
+      onClick={!isHold && !disabled ? onClick : undefined}
+    >
+      {useSvgKeys && <KeycapSvg color={color} active={isActive} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {label}
+      </span>
+    </button>
+  );
+};
+
+const LockGestureButton = ({
+  hasTarget,
+  missileArmed,
+  onTapLockHostile,
+  onTapFireMissile,
+  onCycleNonHostile,
+}: {
+  hasTarget: boolean;
+  missileArmed: boolean;
+  onTapLockHostile: () => void;
+  onTapFireMissile: () => void;
+  onCycleNonHostile: () => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [cycling, setCycling] = useState(false);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startYRef = React.useRef(0);
+  const slideActiveRef = React.useRef(false);
+  const cycleTimerRef = React.useRef<number | null>(null);
+  const cycleCbRef = React.useRef(onCycleNonHostile);
+  cycleCbRef.current = onCycleNonHostile;
+
+  const stopCycle = () => {
+    if (cycleTimerRef.current !== null) {
+      window.clearInterval(cycleTimerRef.current);
+      cycleTimerRef.current = null;
+    }
+    slideActiveRef.current = false;
+    setCycling(false);
+  };
+
+  useEffect(() => () => stopCycle(), []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startYRef.current = e.clientY;
+    slideActiveRef.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId || slideActiveRef.current) return;
+    if (startYRef.current - e.clientY >= 16) {
+      slideActiveRef.current = true;
+      setCycling(true);
+      cycleCbRef.current();
+      cycleTimerRef.current = window.setInterval(() => {
+        cycleCbRef.current();
+      }, 1000);
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>, allowTap: boolean) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const wasSliding = slideActiveRef.current;
+    pointerIdRef.current = null;
+    stopCycle();
+    setPressed(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    if (allowTap && !wasSliding) {
+      if (missileArmed) onTapFireMissile();
+      else onTapLockHostile();
+    }
+  };
+
+  const label = cycling ? 'NEXT' : missileArmed ? 'MIS' : hasTarget ? 'TGT' : 'LCK';
+  const svgColor: FunctionButtonColor = cycling
+    ? 'cyan'
+    : missileArmed
+    ? 'amber'
+    : hasTarget
+    ? 'cyan'
+    : 'blue';
+  const isActive = cycling || pressed;
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, isActive) : undefined;
+
+  return (
+    <button
+      type="button"
+      style={{ touchAction: 'none', ...classicStyle }}
+      title="Tap: lock hostile & arm missile (or fire). Slide up & hold: cycle non-hostiles"
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
+          : `${isActive ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+      onLostPointerCapture={(e) => finish(e, false)}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={isActive} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {label}
+      </span>
+    </button>
+  );
+};
+
+const SpeedGestureButton = ({
+  label,
+  stepDelta,
+  getCurrentSpeed,
+  onStep,
+  onSetSpeed,
+}: {
+  label: string;
+  stepDelta: number;
+  getCurrentSpeed: () => number;
+  onStep: () => void;
+  onSetSpeed: (speed: number) => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [scrubValue, setScrubValue] = useState<number | null>(null);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startYRef = React.useRef(0);
+  const startSpeedRef = React.useRef(0);
+  const holdReadyRef = React.useRef(false);
+  const scrubbingRef = React.useRef(false);
+  const holdTimerRef = React.useRef<number | null>(null);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearHoldTimer(), []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startYRef.current = e.clientY;
+    startSpeedRef.current = getCurrentSpeed();
+    holdReadyRef.current = false;
+    scrubbingRef.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdReadyRef.current = true;
+      setScrubValue(startSpeedRef.current);
+    }, 220);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const dy = startYRef.current - e.clientY;
+    if (!scrubbingRef.current && (holdReadyRef.current || Math.abs(dy) >= 12)) {
+      clearHoldTimer();
+      scrubbingRef.current = true;
+    }
+    if (scrubbingRef.current) {
+      const next = Math.max(0, Math.min(40, Math.round(startSpeedRef.current + dy * 0.4)));
+      setScrubValue(next);
+      onSetSpeed(next);
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>, allowTap: boolean) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const wasScrubbing = scrubbingRef.current;
+    const wasHoldReady = holdReadyRef.current;
+    pointerIdRef.current = null;
+    clearHoldTimer();
+    scrubbingRef.current = false;
+    holdReadyRef.current = false;
+    setPressed(false);
+    setScrubValue(null);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    if (allowTap && !wasScrubbing && !wasHoldReady) {
+      onStep();
+    }
+  };
+
+  const svgColor: FunctionButtonColor = scrubValue !== null ? 'cyan' : 'blue';
+  const isActive = scrubValue !== null || pressed;
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, isActive) : undefined;
+
+  return (
+    <button
+      type="button"
+      style={{ touchAction: 'none', ...classicStyle }}
+      title={`Tap: ${stepDelta > 0 ? '+2' : '-2'} speed. Hold & drag up/down to set any speed`}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
+          : `${isActive ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+      onLostPointerCapture={(e) => finish(e, false)}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={isActive} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {scrubValue !== null ? `S:${scrubValue}` : label}
+      </span>
+    </button>
+  );
+};
+
+const CONTINUOUS_ACTIONS: ControlAction[] = [
+  'pitchUp',
+  'pitchDown',
+  'rollLeft',
+  'rollRight',
+  'strafeUp',
+  'strafeDown',
+  'strafeLeft',
+  'strafeRight',
+  'throttleUp',
+  'throttleDown',
+  'fireLaser',
+];
+
+const GameInterface = () => {
+  const { 
+      setScreen, currentScreen, view, commander, flightMode, flightStateRef, targetIndex, missileArmed, dockingPermission, invincible,
+      launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
+      loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
+      cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatToggleInvincible,
+      cheatRefillShields, cheatMaxMissiles, cheatAllEquipment, cheatCleanRecord,
+      cheatInstantDock, cheatClearHostiles, cheatGalacticJump, cheatSetEliteRank,
+      toggleAutoPilot, autoPilot, toggleFlightMode, requestDockingPermission, stepIntroShip,
+      setSpeed, increaseSpeed, decreaseSpeed, fireLaser, activateEnergyBomb, launchEscapePod,
+      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activeBindings, heldControls
+  } = useGame();
+
+  const isDocked = view === View.DOCKED;
+
+  React.useEffect(() => {
+    const isFlightView =
+      !isDocked &&
+      (currentScreen === Screen.FRONT_VIEW ||
+        currentScreen === Screen.REAR_VIEW ||
+        currentScreen === Screen.LEFT_VIEW ||
+        currentScreen === Screen.RIGHT_VIEW);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+        // Let the Remap Keys and Model Viewer screens handle their own key input directly
+        if (currentScreen === Screen.REMAP_KEYS || currentScreen === Screen.MODEL_VIEWER) return;
+
+        if (e.key === 'h' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            if (!isDocked) galacticHyperspace();
+            return;
+        }
+
+        if (e.key.startsWith('F') && e.key.length <= 3) e.preventDefault();
+
+        // Intro 2 ship parade browsing
+        if (currentScreen === Screen.INTRO_TWO) {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); stepIntroShip(-1); return; }
+            if (e.key === 'ArrowRight') { e.preventDefault(); stepIntroShip(1); return; }
+        }
+
+        if (isFlightView) {
+            // Track continuous flight controls in heldControls ref for smooth 20Hz physics
+            for (const action of CONTINUOUS_ACTIONS) {
+                if (matchesBinding(e, activeBindings[action])) {
+                    if (e.key === ' ' || e.key.startsWith('Arrow')) e.preventDefault();
+                    heldControls.current.add(action);
+                }
+            }
+
+            // Immediate triggers (ignore OS key repeat)
+            if (!e.repeat) {
+                if (matchesBinding(e, activeBindings.fireLaser)) fireLaser();
+                if (matchesBinding(e, activeBindings.toggleFlightMode)) {
+                    e.preventDefault();
+                    toggleFlightMode();
+                }
+                if (matchesBinding(e, activeBindings.dockingComputer)) toggleAutoPilot();
+                if (e.key.toLowerCase() === 'j') jumpWarp();
+                if (matchesBinding(e, activeBindings.missileLock)) {
+                    if (activeBindings.missileLaunch === activeBindings.missileLock) {
+                        fireMissile();
+                    } else {
+                        targetMissile();
+                    }
+                } else if (matchesBinding(e, activeBindings.missileLaunch)) {
+                    fireMissile();
+                }
+                if (matchesBinding(e, activeBindings.missileUnarm)) unarmMissile();
+                if (matchesBinding(e, activeBindings.ecm)) activateECM();
+                if (matchesBinding(e, activeBindings.energyBomb)) {
+                    e.preventDefault();
+                    activateEnergyBomb();
+                }
+                if (matchesBinding(e, activeBindings.escapePod)) {
+                    e.preventDefault();
+                    launchEscapePod();
+                }
+                if (e.key.toLowerCase() === 'd' && activeBindings.rollRight !== 'd' && activeBindings.strafeRight !== 'd' && autoPilot) {
+                    toggleAutoPilot();
+                }
+            }
+        }
+
+        if (!isDocked && !e.repeat && matchesBinding(e, activeBindings.hyperspace)) {
+            hyperspace();
+        }
+
+        switch(e.key) {
+            case 'F1': isDocked ? launch() : setScreen(Screen.FRONT_VIEW); break;
+            case 'F2': if(!isDocked) setScreen(Screen.REAR_VIEW); break;
+            case 'F3': if(!isDocked) setScreen(Screen.LEFT_VIEW); break;
+            case 'F4': if(!isDocked) setScreen(Screen.RIGHT_VIEW); else setScreen(Screen.EQUIP_SHIP); break;
+            case 'F5': setScreen(Screen.GALACTIC_CHART); break;
+            case 'F6': setScreen(Screen.SHORT_RANGE_CHART); break;
+            case 'F7': setScreen(Screen.PLANET_DATA); break;
+            case 'F8': setScreen(Screen.MARKET_PRICES); break;
+            case 'F9': setScreen(Screen.CMDR_STATUS); break;
+            case 'F10': setScreen(Screen.INVENTORY); break;
+            case 'F11': setScreen(Screen.OPTIONS); break;
+            case ' ':
+                if (currentScreen === Screen.INTRO_ONE) {
+                    e.preventDefault();
+                    setScreen(Screen.INTRO_TWO); 
+                } else if (currentScreen === Screen.INTRO_TWO) {
+                    e.preventDefault();
+                    soundManager.playMusic(Snd.ELITE_THEME, true);
+                    setScreen(Screen.CMDR_STATUS); 
+                } else if (currentScreen === Screen.MISSION) {
+                    e.preventDefault();
+                    acceptMission();
+                } else if (currentScreen === Screen.GAME_OVER) {
+                    e.preventDefault();
+                    resetGame();
+                }
+                break;
+            case 'y': 
+            case 'Y':
+                if (currentScreen === Screen.INTRO_ONE) loadGame();
+                break;
+            case 'n':
+            case 'N':
+                if (currentScreen === Screen.INTRO_ONE) setScreen(Screen.INTRO_TWO);
+                break;
+        }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+        for (const action of CONTINUOUS_ACTIONS) {
+            if (matchesBinding(e, activeBindings[action])) {
+                heldControls.current.delete(action);
+            }
+        }
+    };
+
+    const handleBlur = () => {
+        heldControls.current.clear();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+        window.removeEventListener('keydown', handleKeyDown);
+        window.removeEventListener('keyup', handleKeyUp);
+        window.removeEventListener('blur', handleBlur);
+    };
+  }, [isDocked, currentScreen, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, unarmMissile, activateECM, activeBindings, heldControls]);
+
+  const heldPanelActionsRef = React.useRef<Set<ControlAction>>(new Set());
+
+  const handlePanelHoldStart = React.useCallback((action: ControlAction) => {
+    heldPanelActionsRef.current.add(action);
+    heldControls.current.add(action);
+    if (action === 'fireLaser') {
+      fireLaser();
+    } else if (action === 'throttleUp') {
+      increaseSpeed();
+    } else if (action === 'throttleDown') {
+      decreaseSpeed();
+    }
+  }, [heldControls, fireLaser, increaseSpeed, decreaseSpeed]);
+
+  const handlePanelHoldEnd = React.useCallback((action: ControlAction) => {
+    heldPanelActionsRef.current.delete(action);
+    heldControls.current.delete(action);
+  }, [heldControls]);
+
+  // Clear any panel-held continuous actions when docking or switching Battle/Landing mode
+  useEffect(() => {
+    for (const action of heldPanelActionsRef.current) {
+      heldControls.current.delete(action);
+    }
+    heldPanelActionsRef.current.clear();
+  }, [isDocked, flightMode, heldControls]);
+
+  useEffect(() => {
+    return () => {
+      for (const action of heldPanelActionsRef.current) {
+        heldControls.current.delete(action);
+      }
+      heldPanelActionsRef.current.clear();
+    };
+  }, [heldControls]);
+
+  const hasTarget = targetIndex !== null;
+  const getCurrentSpeed = React.useCallback(() => flightStateRef.current.speed, [flightStateRef]);
+
+  const blankBlueButton = (key: string) => (
+    <FunctionButton key={key} label="" color="blueDim" disabled />
+  );
+
+  // Build the 10 persistent blue slots (5 left/top + 5 right/bottom)
+  const renderBlueHold = (key: string, label: string, action: ControlAction, color: FunctionButtonColor = 'blue') => (
+    <FunctionButton
+      key={key}
+      label={label}
+      color={color}
+      holdAction={action}
+      onHoldStart={handlePanelHoldStart}
+      onHoldEnd={handlePanelHoldEnd}
+    />
+  );
+
+  const renderBlueTap = (key: string, label: string, onClick: () => void, color: FunctionButtonColor = 'blue') => (
+    <FunctionButton key={key} label={label} color={color} onClick={onClick} />
+  );
+
+  const renderUnmButton = (key: string) => (
+    <FunctionButton
+      key={key}
+      label="UNM"
+      color={missileArmed ? 'amber' : hasTarget ? 'cyan' : 'blueDim'}
+      disabled={!hasTarget && !missileArmed}
+      onClick={unarmMissile}
+    />
+  );
+
+  const renderLockButton = (key: string) => (
+    <LockGestureButton
+      key={key}
+      hasTarget={hasTarget}
+      missileArmed={missileArmed}
+      onTapLockHostile={lockHostileTarget}
+      onTapFireMissile={fireMissile}
+      onCycleNonHostile={cycleNonHostileTarget}
+    />
+  );
+
+  const renderSpdButton = (key: string, label: string, stepDelta: number, onStep: () => void) => (
+    <SpeedGestureButton
+      key={key}
+      label={label}
+      stepDelta={stepDelta}
+      getCurrentSpeed={getCurrentSpeed}
+      onStep={onStep}
+      onSetSpeed={setSpeed}
+    />
+  );
+
+  const hasDockingComputer = commander.equipment.includes(Equipment.DOCK_COMP);
+
+  const renderFireOrDockButton = (key: string) => {
+    if (flightMode === 'BATTLE') {
+      return renderBlueHold(key, 'FIRE', 'fireLaser', 'red');
+    }
+    if (hasDockingComputer) {
+      return (
+        <FunctionButton
+          key={key}
+          label={autoPilot ? 'STOP' : 'DOCK'}
+          color={autoPilot ? 'amber' : 'cyan'}
+          active={autoPilot}
+          onClick={toggleAutoPilot}
+        />
+      );
+    }
+    return (
+      <FunctionButton
+        key={key}
+        label={dockingPermission ? 'OK' : 'PERM'}
+        color={dockingPermission ? 'green' : 'blue'}
+        active={dockingPermission}
+        onClick={requestDockingPermission}
+      />
+    );
+  };
+
+  // Landscape Left outer column (5 persistent blue slots): RLT, SLT, UNM, SPD+, SPD-
+  const leftBlueButtons = isDocked
+    ? [0, 1, 2, 3, 4].map((i) => blankBlueButton(`lb-d-${i}`))
+    : [
+        renderBlueHold('lb-rlt', 'RLT', 'rollLeft'),
+        renderBlueHold('lb-slt', 'SLT', 'strafeLeft'),
+        renderUnmButton('lb-unm'),
+        renderSpdButton('lb-spdp', 'SPD+', 2, increaseSpeed),
+        renderSpdButton('lb-spdm', 'SPD-', -2, decreaseSpeed),
+      ];
+
+  // Landscape Right outer column (5 persistent blue slots): RRT, SRT, ECM, LCK, FIRE (or PERM/DOCK in LANDING)
+  const rightBlueButtons = isDocked
+    ? [0, 1, 2, 3, 4].map((i) => blankBlueButton(`rb-d-${i}`))
+    : [
+        renderBlueHold('rb-rrt', 'RRT', 'rollRight'),
+        renderBlueHold('rb-srt', 'SRT', 'strafeRight'),
+        renderBlueTap('rb-ecm', 'ECM', activateECM),
+        renderLockButton('rb-lck'),
+        renderFireOrDockButton('rb-fire'),
+      ];
+
+  const speedControls = (
+      <div className="grid grid-rows-5 gap-[1px] w-full h-full min-h-0">
+          {leftBlueButtons}
+      </div>
+  );
+
+  const renderViewControls = (isLandscape: boolean) => (
+      <div className={`grid ${isLandscape ? 'grid-rows-5' : 'grid-cols-5'} gap-[1px] w-full h-full min-h-0 min-w-0`}>
+          <FunctionButton label={isDocked ? "F1 LNCH" : "F1 FRNT"} onClick={() => isDocked ? launch() : setScreen(Screen.FRONT_VIEW)} active={currentScreen === Screen.FRONT_VIEW} />
+          <FunctionButton label="F2 REAR" onClick={() => !isDocked && setScreen(Screen.REAR_VIEW)} active={currentScreen === Screen.REAR_VIEW} />
+          <FunctionButton label="F3 LEFT" onClick={() => !isDocked && setScreen(Screen.LEFT_VIEW)} active={currentScreen === Screen.LEFT_VIEW} />
+          <FunctionButton label={isDocked ? "F4 EQIP" : "F4 RGHT"} onClick={() => isDocked ? setScreen(Screen.EQUIP_SHIP) : setScreen(Screen.RIGHT_VIEW)} active={currentScreen === Screen.RIGHT_VIEW || currentScreen === Screen.EQUIP_SHIP} />
+          <FunctionButton label="F5 GAL" onClick={() => setScreen(Screen.GALACTIC_CHART)} active={currentScreen === Screen.GALACTIC_CHART} />
+      </div>
+  );
+
+  const renderInfoControls = (isLandscape: boolean) => (
+      <div className={`grid ${isLandscape ? 'grid-rows-5' : 'grid-cols-5'} gap-[1px] w-full h-full min-h-0 min-w-0`}>
+          <FunctionButton label="F6 LOCL" onClick={() => setScreen(Screen.SHORT_RANGE_CHART)} active={currentScreen === Screen.SHORT_RANGE_CHART} />
+          <FunctionButton label="F7 DATA" onClick={() => setScreen(Screen.PLANET_DATA)} active={currentScreen === Screen.PLANET_DATA} />
+          <FunctionButton label="F8 MKT" onClick={() => setScreen(Screen.MARKET_PRICES)} active={currentScreen === Screen.MARKET_PRICES} />
+          <FunctionButton label="F9 STAT" onClick={() => setScreen(Screen.CMDR_STATUS)} active={currentScreen === Screen.CMDR_STATUS} />
+          <FunctionButton label="F10 INV" onClick={() => setScreen(Screen.INVENTORY)} active={currentScreen === Screen.INVENTORY} />
+      </div>
+  );
+
+  const combatControls = (
+      <div className="grid grid-rows-5 gap-[1px] w-full h-full min-h-0">
+          {rightBlueButtons}
+      </div>
+  );
+
+  // Portrait Bottom Panel (2x5 = 10 persistent blue slots):
+  // Row 1: RLT | RRT | SPD+ | UNM | ECM
+  // Row 2: SLT | SRT | SPD- | LCK | FIRE
+  const portraitSpacecraftControls = (
+      <div className="grid grid-cols-5 grid-rows-2 gap-[1px] w-full h-full min-h-0 min-w-0">
+          {isDocked ? (
+              Array.from({ length: 10 }, (_, i) => blankBlueButton(`pb-d-${i}`))
+          ) : (
+              <>
+                  {renderBlueHold('pb-rlt', 'RLT', 'rollLeft')}
+                  {renderBlueHold('pb-rrt', 'RRT', 'rollRight')}
+                  {renderSpdButton('pb-spdp', 'SPD+', 2, increaseSpeed)}
+                  {renderUnmButton('pb-unm')}
+                  {renderBlueTap('pb-ecm', 'ECM', activateECM)}
+
+                  {renderBlueHold('pb-slt', 'SLT', 'strafeLeft')}
+                  {renderBlueHold('pb-srt', 'SRT', 'strafeRight')}
+                  {renderSpdButton('pb-spdm', 'SPD-', -2, decreaseSpeed)}
+                  {renderLockButton('pb-lck')}
+                  {renderFireOrDockButton('pb-fire')}
+              </>
+          )}
+      </div>
+  );
+
+  const [showMenu, setShowMenu] = useState(false);
+  const [debugMode, setDebugMode] = useState(false);
+  const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    file.text().then((text) => {
+      void importSaveJson(text);
+    }).catch(() => {
+      // ignore read failure
+    });
+    setShowMenu(false);
+  };
+
+  return (
+    <Scaler>
+      {(isLandscape) => (
+        <>
+          {/* Panel 1: Left (Landscape) = Speed + F1-F5 | Top (Portrait) = All F1-F10 rows (50%/50% height) */}
+          <div className={`flex ${isLandscape ? 'flex-row w-[146px] h-[375px] gap-[1px]' : 'flex-col w-[375px] h-[146px] gap-[1px]'} bg-[#111] border-gray-800 ${isLandscape ? 'border-r' : 'border-b'}`}>
+              {isLandscape ? (
+                  <>
+                      <div className="flex-1 h-full min-w-0">
+                          {speedControls}
+                      </div>
+                      <div className="flex-1 h-full min-w-0">
+                          {renderViewControls(isLandscape)}
+                      </div>
+                  </>
+              ) : (
+                  <>
+                      <div className="flex-1 w-full min-h-0">
+                          {renderViewControls(isLandscape)}
+                      </div>
+                      <div className="flex-1 w-full min-h-0">
+                          {renderInfoControls(isLandscape)}
+                      </div>
+                  </>
+              )}
+          </div>
+
+          {/* Game Square (Viewport) - Exactly 375x375 */}
+          <div className="w-[375px] h-[375px] relative bg-black shrink-0">
+              <MainViewport />
+              
+              {/* Triple Dot Menu Button */}
+              <button 
+                  className="absolute top-2 right-2 z-50 text-white hover:text-green-400 font-bold text-2xl leading-none bg-black/50 rounded"
+                  onClick={() => setShowMenu(true)}
+              >
+                  ⋮
+              </button>
+              
+              {/* Hidden JSON file picker for Import Save / Config */}
+              <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={handleImportFileChange}
+              />
+
+              {/* Menu Modal */}
+              {showMenu && (
+                  <div className="absolute inset-0 bg-black/80 z-50 flex items-center justify-center font-mono text-[22px] leading-none">
+                      <div className="bg-[#111] border-2 border-green-700 px-1 py-[2px] w-[295px] max-h-[360px] overflow-y-auto flex flex-col gap-0 shadow-[0_0_15px_#00ff0033]">
+                          <div className="flex justify-between items-center border-b border-green-700">
+                              <span className="text-yellow-400 font-bold">MENU</span>
+                              <button onClick={() => setShowMenu(false)} className="text-red-500 hover:text-red-400 px-1">X</button>
+                          </div>
+                          
+                          <div className="flex items-center justify-between gap-2">
+                              <button className="flex-1 text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { saveGame(); setShowMenu(false); }}>1. SAVE GAME</button>
+                              <button className="text-right text-cyan-400 hover:bg-cyan-900 hover:text-white uppercase leading-none px-1 shrink-0" onClick={() => { void exportSaveJson(); setShowMenu(false); }}>SHARE</button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                              <button className="flex-1 text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { loadGame(); setShowMenu(false); }}>2. LOAD GAME</button>
+                              <button className="text-right text-cyan-400 hover:bg-cyan-900 hover:text-white uppercase leading-none px-1 shrink-0" onClick={() => { importFileInputRef.current?.click(); }}>IMPORT</button>
+                          </div>
+                          <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.OPTIONS); setShowMenu(false); }}>3. GAME SETTINGS</button>
+                          <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.REMAP_KEYS); setShowMenu(false); }}>4. REMAP KEYS</button>
+                          <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.DASHBOARD_DOCS); setShowMenu(false); }}>5. DASHBOARD GUIDE</button>
+                          <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.MODEL_VIEWER); setShowMenu(false); }}>6. MODEL VIEWER</button>
+                          <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { resetGame(); setShowMenu(false); }}>7. QUIT TO MENU</button>
+                          
+                          <div className="border-t border-green-700 mt-[2px]">
+                              <button 
+                                  className="w-full text-left text-yellow-400 hover:bg-yellow-900/30 flex justify-between uppercase leading-none"
+                                  onClick={() => setDebugMode(!debugMode)}
+                              >
+                                  <span>0. DEBUG / CHEATS</span>
+                                  <span>{debugMode ? '(ON)' : '(OFF)'}</span>
+                              </button>
+                              
+                              {debugMode && (
+                                  <div className="flex flex-col gap-0 pl-3 text-[18px] leading-tight uppercase text-green-500">
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatAddCredits(); setShowMenu(false); }}>ADD 1000 CR</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatMaxFuel(); setShowMenu(false); }}>MAX FUEL</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatRefillShields(); setShowMenu(false); }}>REFILL SHIELDS</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatMaxMissiles(); setShowMenu(false); }}>MAX MISSILES</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatAllEquipment(); setShowMenu(false); }}>ALL EQUIPMENT</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatCleanRecord(); setShowMenu(false); }}>CLEAN RECORD</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatInstantDock(); setShowMenu(false); }}>INSTANT DOCK</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatClearHostiles(); setShowMenu(false); }}>CLEAR HOSTILES</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSpawnThargoid(); setShowMenu(false); }}>SPAWN THARGOID</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatGalacticJump(); setShowMenu(false); }}>GALACTIC JUMP</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSetEliteRank(); setShowMenu(false); }}>SET ELITE RANK</button>
+                                      <button
+                                          className={`text-left hover:bg-green-900 hover:text-white px-1 uppercase flex justify-between ${invincible ? 'text-yellow-300 font-bold' : ''}`}
+                                          onClick={() => { cheatToggleInvincible(); setShowMenu(false); }}
+                                      >
+                                          <span>INVINCIBILITY</span>
+                                          <span>{invincible ? '(ON)' : '(OFF)'}</span>
+                                      </button>
+                                  </div>
+                              )}
+                          </div>
+                      </div>
+                  </div>
+              )}
+          </div>
+
+          {/* Panel 2: Right (Landscape) = F6-F10 + Combat | Bottom (Portrait) = All spacecraft controls */}
+          <div className={`flex ${isLandscape ? 'flex-row w-[146px] h-[375px] gap-[1px]' : 'flex-col w-[375px] h-[146px]'} bg-[#111] border-gray-800 ${isLandscape ? 'border-l' : 'border-t'}`}>
+              {isLandscape ? (
+                  <>
+                      <div className="flex-1 h-full min-w-0">
+                          {renderInfoControls(isLandscape)}
+                      </div>
+                      <div className="flex-1 h-full min-w-0">
+                          {combatControls}
+                      </div>
+                  </>
+              ) : (
+                  portraitSpacecraftControls
+              )}
+          </div>
+        </>
+      )}
+    </Scaler>
+  );
+};
+
+export default function App() {
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    assetManager.loadAll().finally(() => {
+        setLoaded(true);
+    });
+  }, []);
+
+  if (!loaded) return (
+      <div className="w-full h-screen bg-black text-green-500 font-mono flex flex-col items-center justify-center gap-[1px]">
+          <div className="text-2xl animate-pulse">INITIALIZING SYSTEMS...</div>
+          <div className="w-64 h-2 bg-gray-800 rounded overflow-hidden">
+              <div className="h-full bg-green-500 animate-[width_1s_ease-out_forwards]" style={{width: '100%'}}></div>
+          </div>
+      </div>
+  );
+
+  return (
+    <GameProvider>
+      <GameInterface />
+    </GameProvider>
+  );
+}

@@ -2,17 +2,18 @@
 import React, { useRef, useEffect } from 'react';
 import { useGame } from '../context/GameContext';
 import { assetManager, AssetKeys } from '../utils/assets';
-import { ShipType, FLG_DEAD, Condition, Screen } from '../types';
+import { ShipType, FLG_DEAD, Condition, Screen, View } from '../types';
 import { SvgDashboard } from './SvgDashboard';
 
 const ClassicDashboard = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { flightState, commander, universe, targetIndex, ecmActive, condition, currentScreen } = useGame();
+  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen } = useGame();
   
   // Refs for animation loop
   const flightStateRef = useRef(flightState);
   const commanderRef = useRef(commander);
   const targetIndexRef = useRef(targetIndex);
+  const missileArmedRef = useRef(missileArmed);
   const ecmActiveRef = useRef(ecmActive);
   const conditionRef = useRef(condition);
   const currentScreenRef = useRef(currentScreen);
@@ -20,6 +21,7 @@ const ClassicDashboard = () => {
   useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
   useEffect(() => { commanderRef.current = commander; }, [commander]);
   useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
+  useEffect(() => { missileArmedRef.current = missileArmed; }, [missileArmed]);
   useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
   useEffect(() => { conditionRef.current = condition; }, [condition]);
   useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
@@ -211,7 +213,7 @@ const ClassicDashboard = () => {
             if (i >= 4 - cmdr.missiles) {
                 const isActive = (i === 4 - cmdr.missiles);
                 let color = '#0f0';
-                if (isActive && tIndex !== null) {
+                if (isActive && tIndex !== null && missileArmedRef.current) {
                     color = checkTargetLocked(univ[tIndex]) ? '#f00' : '#ff0';
                 }
                 ctx.fillStyle = color;
@@ -245,42 +247,47 @@ const ClassicDashboard = () => {
             }
         }
 
-        // Safe Zone / Condition Light
-        const lightX = 125;
-        const lightY = 30;
-        
+        // Safe Zone / Condition Light (bottom-right, directly below the blue compass)
+        const lightCenterX = 388;
+        const lightCenterY = 142;
+
         let lightColor = '#000';
-        
+
         switch(cond) {
             case Condition.DOCKED: lightColor = '#fff'; break;
             case Condition.GREEN: lightColor = '#0f0'; break;
             case Condition.YELLOW: lightColor = '#ff0'; break;
             case Condition.RED: lightColor = '#f00'; break;
         }
-        
+
         if (cond === Condition.RED || cond === Condition.YELLOW) {
              if (Math.floor(Date.now() / 250) % 2 === 0) lightColor = '#300';
         }
 
         if (cond === Condition.DOCKED) {
              const safeImg = assetManager.getImage(AssetKeys.SAFE);
-             if (safeImg) ctx.drawImage(safeImg, lightX, lightY);
-             else {
+             if (safeImg) {
+                 ctx.drawImage(safeImg, lightCenterX - safeImg.width / 2, lightCenterY - safeImg.height / 2);
+             } else {
                  ctx.fillStyle = '#fff';
-                 ctx.font = 'bold 36px monospace';
-                 ctx.fillText('S', lightX, lightY + 10);
+                 ctx.font = 'bold 24px monospace';
+                 ctx.textAlign = 'center';
+                 ctx.textBaseline = 'middle';
+                 ctx.fillText('S', lightCenterX, lightCenterY);
+                 ctx.textAlign = 'start';
+                 ctx.textBaseline = 'alphabetic';
              }
         } else {
              ctx.beginPath();
-             ctx.arc(lightX + 10, lightY + 10, 8, 0, 2 * Math.PI);
+             ctx.arc(lightCenterX, lightCenterY, 8, 0, 2 * Math.PI);
              ctx.fillStyle = lightColor;
              ctx.fill();
              ctx.strokeStyle = '#555';
              ctx.lineWidth = 2;
              ctx.stroke();
-             
+
              ctx.fillStyle = '#fff';
-             ctx.fillRect(lightX + 6, lightY + 6, 2, 2);
+             ctx.fillRect(lightCenterX - 4, lightCenterY - 4, 2, 2);
         }
     };
 
@@ -301,7 +308,68 @@ const ClassicDashboard = () => {
 };
 
 export const Dashboard = () => {
-  const { settings } = useGame();
-  return settings.svgDashboard ? <SvgDashboard /> : <ClassicDashboard />;
+  const { settings, view, flightMode, missileArmed, pointerLocked, toggleFlightMode, unarmMissile } = useGame();
+  const inFlight = view === View.FLIGHT;
+
+  const handleRadarTap = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (missileArmed) {
+      unarmMissile();
+    } else {
+      toggleFlightMode();
+    }
+  };
+
+  return (
+    <div className="w-full h-full relative">
+      {settings.svgDashboard ? <SvgDashboard /> : <ClassicDashboard />}
+
+      {inFlight && (
+        <>
+          {/* Tapping the red 3D scanner radar disarms [MIS] if armed, otherwise toggles Battle / Landing mode */}
+          <button
+            type="button"
+            aria-label={missileArmed ? 'Disarm missile' : 'Toggle Battle or Landing mode'}
+            title={missileArmed ? 'Tap radar to disarm missile' : 'Tap radar to toggle Battle / Landing mode (Tab)'}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleRadarTap}
+            style={{
+              left: '23%',
+              top: '24%',
+              width: '54%',
+              height: '55%',
+              borderRadius: '50%',
+              touchAction: 'manipulation',
+            }}
+            className="absolute z-10 bg-transparent border-0 cursor-pointer focus:outline-none"
+          />
+
+          <div
+            className="absolute z-20 flex flex-col items-start gap-[1px] font-mono leading-none pointer-events-auto"
+            style={{ left: '20.5%', top: '3%' }}
+          >
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => { e.stopPropagation(); toggleFlightMode(); }}
+              className={`px-1 py-[1px] border text-[11px] font-bold uppercase tracking-tight select-none ${
+                flightMode === 'LANDING'
+                  ? 'bg-cyan-950/90 border-cyan-400 text-cyan-300'
+                  : 'bg-amber-950/90 border-amber-500 text-amber-300'
+              }`}
+              title="Toggle Battle / Landing mode (Tab)"
+            >
+              {flightMode}
+            </button>
+            {pointerLocked && (
+              <span className="px-1 py-[1px] bg-green-950/90 border border-green-500 text-green-300 text-[10px] font-bold uppercase tracking-tight select-none">
+                MOUSE
+              </span>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
 };
 

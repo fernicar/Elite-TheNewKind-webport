@@ -2,6 +2,19 @@ import React, { useRef, useEffect, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { Screen, View } from '../types';
 import { WebGL2Renderer } from '../utils/webgl2/WebGL2Renderer';
+import { TouchControls } from './TouchControls';
+
+const requestPointerLockSafe = (canvas: HTMLCanvasElement) => {
+  if (!canvas.requestPointerLock) return;
+  try {
+    const result = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+    result?.catch?.(() => {
+      // Ignore pointer lock rejection in restricted browsers/iframes/WebViews
+    });
+  } catch {
+    // Ignore synchronous pointer lock rejection
+  }
+};
 
 export const SpaceView = () => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -20,19 +33,26 @@ export const SpaceView = () => {
     laserFlash,
     heldControls,
     targetIndex,
+    missileArmed,
     activeBindings,
-    toggleFlightMode,
     addHeadLook,
     setPointerLocked,
     fireLaser,
     targetMissile,
     fireMissile,
+    activateECM,
     increaseSpeed,
     decreaseSpeed,
   } = useGame();
 
-  const [isLocked, setIsLocked] = useState(false);
   const [webglError, setWebglError] = useState<string | null>(null);
+  const touchDragRef = useRef<{
+    pointerId: number | null;
+    lastX: number;
+    lastY: number;
+    movedPx: number;
+    startTimeMs: number;
+  }>({ pointerId: null, lastX: 0, lastY: 0, movedPx: 0, startTimeMs: 0 });
 
   // Sync latest React state into refs for tear-free 60fps WebGL2 rendering
   const screenRef = useRef(currentScreen);
@@ -41,6 +61,7 @@ export const SpaceView = () => {
   const planetSeedRef = useRef(dockedPlanet);
   const flightModeRef = useRef(flightMode);
   const targetIndexRef = useRef(targetIndex);
+  const missileArmedRef = useRef(missileArmed);
   const bindingsRef = useRef(activeBindings);
 
   useEffect(() => { screenRef.current = currentScreen; }, [currentScreen]);
@@ -49,6 +70,7 @@ export const SpaceView = () => {
   useEffect(() => { planetSeedRef.current = dockedPlanet; }, [dockedPlanet]);
   useEffect(() => { flightModeRef.current = flightMode; }, [flightMode]);
   useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
+  useEffect(() => { missileArmedRef.current = missileArmed; }, [missileArmed]);
   useEffect(() => { bindingsRef.current = activeBindings; }, [activeBindings]);
 
   const isFlightScreen =
@@ -64,7 +86,6 @@ export const SpaceView = () => {
   useEffect(() => {
     const onPointerLockChange = () => {
       const locked = document.pointerLockElement === canvasRef.current;
-      setIsLocked(locked);
       setPointerLocked(locked);
       if (!locked) {
         heldControls.current.delete('fireLaser');
@@ -91,6 +112,16 @@ export const SpaceView = () => {
       window.removeEventListener('mouseup', onMouseUp);
     };
   }, [addHeadLook, setPointerLocked, heldControls]);
+
+  // Clear active touch drag state when leaving flight view
+  useEffect(() => {
+    if (!isFlightScreen && touchDragRef.current.pointerId !== null) {
+      touchDragRef.current.pointerId = null;
+      if (document.pointerLockElement !== canvasRef.current) {
+        headAim.current.locked = false;
+      }
+    }
+  }, [isFlightScreen, headAim]);
 
   // Main 60fps Native-Resolution WebGL2 Render Loop
   // Re-initializes cleanly whenever settings.antiAlias toggles (since MSAA is set at WebGL2 context creation)
@@ -140,8 +171,9 @@ export const SpaceView = () => {
         targetH = Math.max(1, Math.min(4096, Math.round(physH * dpr)));
         effectivePixelRatio = targetW / logicalW;
       } else {
-        targetW = Math.max(1, Math.round(logicalW));
-        targetH = Math.max(1, Math.round(logicalH));
+        // Authentic chunky 2x retro pixel scale when Anti-Alias is OFF
+        targetW = Math.max(1, Math.round(logicalW * 0.5));
+        targetH = Math.max(1, Math.round(logicalH * 0.5));
         effectivePixelRatio = 1;
       }
 
@@ -201,6 +233,7 @@ export const SpaceView = () => {
         headAim: headAim.current,
         laserFlash: laserFlash.current,
         targetIndex: targetIndexRef.current,
+        missileArmed: missileArmedRef.current,
         warpPulse: didWarp,
         timeSec: nowMs * 0.001,
         dtSec,
@@ -219,33 +252,109 @@ export const SpaceView = () => {
     };
   }, [antiAliasEnabled, universe, flightStateRef, skyRotMat, warpPulse, headAim, laserFlash]);
 
-  // Mouse handlers on the 3D viewport (in flight)
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Pointer handlers on the 3D viewport (mouse pointer-lock + touch/pen drag-look)
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!isFlightScreen) return;
     e.preventDefault();
 
     const canvas = canvasRef.current;
-    const locked = document.pointerLockElement === canvas;
 
-    if (e.button === 0) {
-      if (!locked && canvas && canvas.requestPointerLock) {
-        try {
-          canvas.requestPointerLock();
-        } catch {
-          // Ignore pointer lock rejection in restricted contexts
+    if (e.pointerType === 'mouse') {
+      const locked = document.pointerLockElement === canvas;
+
+      if (e.button === 0) {
+        if (!locked && canvas) {
+          requestPointerLockSafe(canvas);
+          return;
+        }
+        if (locked) {
+          heldControls.current.add('fireLaser');
+          fireLaser();
+        }
+      } else if (e.button === 2) {
+        if (targetIndexRef.current === null) {
+          targetMissile();
+        } else {
+          fireMissile();
         }
       }
-      if (locked || bindingsRef.current.fireLaser === 'Mouse0') {
-        heldControls.current.add('fireLaser');
-        fireLaser();
+      return;
+    }
+
+    // Touch or pen: never call requestPointerLock(); capture pointer for drag-look
+    if (touchDragRef.current.pointerId !== null) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore pointer capture failures
+    }
+    touchDragRef.current = {
+      pointerId: e.pointerId,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      movedPx: 0,
+      startTimeMs: performance.now(),
+    };
+    headAim.current.locked = true;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isFlightScreen || e.pointerType === 'mouse') return;
+    const drag = touchDragRef.current;
+    if (drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.lastX;
+    const dy = e.clientY - drag.lastY;
+    drag.lastX = e.clientX;
+    drag.lastY = e.clientY;
+    drag.movedPx += Math.hypot(dx, dy);
+
+    addHeadLook(dx, dy);
+  };
+
+  const finishTouchDrag = (e: React.PointerEvent<HTMLCanvasElement>, allowTapFire: boolean) => {
+    const drag = touchDragRef.current;
+    if (drag.pointerId !== e.pointerId) return;
+
+    const isQuickTap = allowTapFire && drag.movedPx < 8 && (performance.now() - drag.startTimeMs) < 250;
+    drag.pointerId = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
-    } else if (e.button === 2) {
-      if (targetIndexRef.current === null) {
-        targetMissile();
-      } else {
-        fireMissile();
+    } catch {
+      // ignore
+    }
+
+    if (document.pointerLockElement !== canvasRef.current) {
+      headAim.current.locked = false;
+      if (flightModeRef.current === 'LANDING') {
+        headAim.current.yaw = 0;
+        headAim.current.pitch = 0;
       }
     }
+
+    if (isQuickTap && isFlightScreen) {
+      fireLaser();
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse') {
+      if (e.button === 0) {
+        heldControls.current.delete('fireLaser');
+      }
+      return;
+    }
+    finishTouchDrag(e, true);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'mouse') {
+      heldControls.current.delete('fireLaser');
+      return;
+    }
+    finishTouchDrag(e, false);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -266,10 +375,15 @@ export const SpaceView = () => {
       <canvas
         key={antiAliasEnabled ? 'gl-aa' : 'gl-px'}
         ref={canvasRef}
-        onMouseDown={handleMouseDown}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
         onWheel={handleWheel}
         onContextMenu={(e) => { if (isFlightScreen) e.preventDefault(); }}
-        className={`w-full h-full block ${antiAliasEnabled ? '' : 'pixelated'} ${isFlightScreen ? 'cursor-crosshair' : ''}`}
+        style={{ touchAction: 'none' }}
+        className={`w-full h-full block touch-none ${antiAliasEnabled ? '' : 'pixelated'} ${isFlightScreen ? 'cursor-crosshair' : ''}`}
       />
 
       {webglError && (
@@ -278,31 +392,23 @@ export const SpaceView = () => {
         </div>
       )}
 
-      {isFlightScreen && (
-        <div className="absolute top-1 left-1 z-20 flex items-center gap-1 font-mono text-[14px] leading-none pointer-events-auto">
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); toggleFlightMode(); }}
-            className={`px-1.5 py-0.5 border font-bold uppercase ${
-              flightMode === 'LANDING'
-                ? 'bg-cyan-950/80 border-cyan-400 text-cyan-300'
-                : 'bg-amber-950/75 border-amber-500 text-amber-300'
-            }`}
-            title="Toggle Battle / Landing mode (Tab)"
-          >
-            {flightMode}
-          </button>
-          {viewLabel && (
-            <span className="px-1 py-0.5 bg-black/70 border border-gray-700 text-white font-bold uppercase">
-              {viewLabel}
-            </span>
-          )}
-          {isLocked && (
-            <span className="px-1 py-0.5 bg-green-950/80 border border-green-500 text-green-300 font-bold uppercase">
-              MOUSE
-            </span>
-          )}
+      {isFlightScreen && viewLabel && (
+        <div className="absolute top-1 left-1 z-20 flex items-center gap-1 font-mono text-[14px] leading-none pointer-events-none">
+          <span className="px-1 py-0.5 bg-black/70 border border-gray-700 text-white font-bold uppercase">
+            {viewLabel}
+          </span>
         </div>
+      )}
+
+      {isFlightScreen && settings.touchControls && (
+        <TouchControls
+          heldControls={heldControls}
+          targetIndex={targetIndex}
+          fireLaser={fireLaser}
+          targetMissile={targetMissile}
+          fireMissile={fireMissile}
+          activateECM={activateECM}
+        />
       )}
     </div>
   );

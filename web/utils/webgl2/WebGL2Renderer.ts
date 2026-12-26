@@ -11,6 +11,7 @@ import {
   FLG_DEAD, FLG_EXPLOSION, FLG_FIRING
 } from '../../types';
 import { SHIP_MODELS_3D } from '../../data/shipModels3D';
+import { SHIP_DATA } from '../../data/shipData';
 import { transform_for_view, rotate_vec_3d } from '../space';
 import { unit_vector, mult_vector } from '../vector';
 import { check_target } from '../swat';
@@ -40,6 +41,7 @@ export interface RenderFrameParams {
   headAim: HeadAimState;
   laserFlash: LaserFlashState;
   targetIndex: number | null;
+  missileArmed?: boolean;
   warpPulse: boolean;
   timeSec: number;
   dtSec: number;
@@ -204,6 +206,7 @@ export class WebGL2Renderer {
       uCenterNDC: gl.getUniformLocation(this.sunProg, 'uCenterNDC'),
       uHalfSizeNDC: gl.getUniformLocation(this.sunProg, 'uHalfSizeNDC'),
       uTime: gl.getUniformLocation(this.sunProg, 'uTime'),
+      uWireframe: gl.getUniformLocation(this.sunProg, 'uWireframe'),
     };
 
     // Upload all 33 authentic Elite ship models to GPU VAOs + lazy SVG decal atlas cache
@@ -422,7 +425,7 @@ export class WebGL2Renderer {
     const {
       width, height, pixelRatio, screen, inFlight, isWireframe,
       planetStyle, planetSeed, universe, flightState, flightMode,
-      skyRotMat, headAim, laserFlash, targetIndex, warpPulse, timeSec, dtSec
+      skyRotMat, headAim, laserFlash, targetIndex, missileArmed = false, warpPulse, timeSec, dtSec
     } = params;
 
     gl.viewport(0, 0, width, height);
@@ -537,6 +540,7 @@ export class WebGL2Renderer {
         gl.uniform2f(this.uSun.uCenterNDC, ndc.x, ndc.y);
         gl.uniform2f(this.uSun.uHalfSizeNDC, halfW, halfH);
         gl.uniform1f(this.uSun.uTime, timeSec);
+        gl.uniform1i(this.uSun.uWireframe, isWireframe ? 1 : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else if (obj.type === ShipType.PLANET) {
         const dist = Math.hypot(obj.location.x, obj.location.y, obj.location.z);
@@ -634,35 +638,55 @@ export class WebGL2Renderer {
     }
 
     // =========================================================================
-    // PASS 3: 3D VELOCITY SPACE-DUST PARTICLES (Conveying Speed & Strafe Drift!)
+    // PASS 3: 3D VELOCITY SPACE-DUST STREAKS (Thick Tapered Quads for Crisp Speed Feel!)
     // =========================================================================
     this.updateDustParticles(flightState, dtSec, inFlight, screen, warpPulse);
 
     const speedMag = isIntro
-      ? (screen === Screen.INTRO_TWO ? 14 : 5)
+      ? (screen === Screen.INTRO_TWO ? 14 : 6)
       : inFlight
       ? Math.hypot(flightState.speed, (flightState.strafeX ?? 0) * 1.4, (flightState.strafeY ?? 0) * 1.4) + this.warpDecay * 140
       : 4;
 
     // Velocity tail vector in ship space (stretched behind motion direction)
-    const tailLen = Math.min(180, 1.5 + speedMag * 1.45);
+    const tailLen = Math.min(220, 4 + speedMag * 2.4);
     const velShip: Vector3 = isIntro
       ? { x: 0, y: 0, z: tailLen }
       : inFlight
       ? {
-          x: (flightState.strafeX ?? 0) * 1.8,
-          y: (flightState.strafeY ?? 0) * 1.8,
-          z: flightState.speed * 1.45 + this.warpDecay * 160 + (speedMag < 1 ? 1.5 : 0),
+          x: (flightState.strafeX ?? 0) * 2.4,
+          y: (flightState.strafeY ?? 0) * 2.4,
+          z: flightState.speed * 2.4 + this.warpDecay * 190 + (speedMag < 1 ? 2.5 : 0),
         }
-      : { x: 0, y: 0, z: 6 };
+      : { x: 0, y: 0, z: 8 };
 
     const velView = isIntro || screen === Screen.GAME_OVER ? { ...velShip } : this.transformDirForView(velShip, screen);
     if (applyHead) rotate_vec_3d(velView, 0, headAim.pitch, headAim.yaw);
 
-    let lineVertCount = 0;
+    const pSx = proj[0];
+    const pSy = proj[5];
+    const pCy = proj[9];
+    const pxW = 2 / Math.max(1, width);
+    const pxH = 2 / Math.max(1, height);
+    // Thickness scales with DPR and speed so streaks stay bold on high-DPI phones
+    const baseHalfPx = Math.min(3.4, (1.1 + Math.min(1.8, speedMag * 0.045)) * Math.max(1, pixelRatio * 0.85));
+
+    let streakVertCount = 0;
     const lBuf = this.dynLineBuf;
+    const maxVerts = Math.floor(lBuf.length / 7) - 6;
+
+    const pushVert = (idx: number, x: number, y: number, r: number, g: number, b: number, a: number) => {
+      lBuf[idx] = x;
+      lBuf[idx + 1] = y;
+      lBuf[idx + 2] = 0;
+      lBuf[idx + 3] = r;
+      lBuf[idx + 4] = g;
+      lBuf[idx + 5] = b;
+      lBuf[idx + 6] = a;
+    };
 
     for (let i = 0; i < this.dustParticles.length; i++) {
+      if (streakVertCount >= maxVerts) break;
       const dp = this.dustParticles[i];
       let pView: Vector3 =
         isIntro || screen === Screen.GAME_OVER
@@ -673,45 +697,84 @@ export class WebGL2Renderer {
       if (pView.z < 18 || pView.z > 620) continue;
 
       const distFade = Math.max(0, Math.min(1, 1 - pView.z / 620));
-      const nearFade = Math.min(1, (pView.z - 18) / 45);
-      const speedFade = isIntro ? 0.55 : Math.min(1, 0.2 + speedMag * 0.035);
-      const alpha = dp.brightness * distFade * nearFade * speedFade * 0.72;
-      if (alpha < 0.03) continue;
+      const nearFade = Math.min(1, (pView.z - 18) / 38);
+      const speedFade = isIntro ? 0.68 : Math.min(1, 0.34 + speedMag * 0.045);
+      const alpha = Math.min(0.95, dp.brightness * distFade * nearFade * speedFade * 1.15);
+      if (alpha < 0.05) continue;
 
       const tailX = pView.x + velView.x;
       const tailY = pView.y + velView.y;
       const tailZ = Math.max(NEAR_PLANE + 1, pView.z + velView.z);
 
-      const o = lineVertCount * 7;
-      // Leading bright head
-      lBuf[o] = pView.x;
-      lBuf[o + 1] = pView.y;
-      lBuf[o + 2] = pView.z;
-      lBuf[o + 3] = 0.72;
-      lBuf[o + 4] = 0.90;
-      lBuf[o + 5] = 1.0;
-      lBuf[o + 6] = alpha;
+      const hNdcX = (pView.x * pSx) / pView.z;
+      const hNdcY = (pView.y * pSy) / pView.z + pCy;
+      const tNdcX = (tailX * pSx) / tailZ;
+      const tNdcY = (tailY * pSy) / tailZ + pCy;
 
-      // Trailing fading tail
-      lBuf[o + 7] = tailX;
-      lBuf[o + 8] = tailY;
-      lBuf[o + 9] = tailZ;
-      lBuf[o + 10] = 0.45;
-      lBuf[o + 11] = 0.75;
-      lBuf[o + 12] = 1.0;
-      lBuf[o + 13] = alpha * 0.12;
-      lineVertCount += 2;
+      // Skip streaks well outside viewport
+      if (
+        (hNdcX < -1.25 && tNdcX < -1.25) || (hNdcX > 1.25 && tNdcX > 1.25) ||
+        (hNdcY < -1.25 && tNdcY < -1.25) || (hNdcY > 1.25 && tNdcY > 1.25)
+      ) {
+        continue;
+      }
+
+      // Compute direction & perpendicular normal directly in pixel space for exact thickness
+      const hx = hNdcX / pxW;
+      const hy = hNdcY / pxH;
+      const tx = tNdcX / pxW;
+      const ty = tNdcY / pxH;
+      let dx = tx - hx;
+      let dy = ty - hy;
+      const segLenPx = Math.hypot(dx, dy);
+      if (segLenPx < 0.01) {
+        dx = 0;
+        dy = 1;
+      } else {
+        dx /= segLenPx;
+        dy /= segLenPx;
+      }
+      const nx = -dy;
+      const ny = dx;
+
+      const perspScale = 0.65 + 0.75 * distFade;
+      const halfPx = baseHalfPx * perspScale;
+      const hOffX = nx * halfPx * pxW;
+      const hOffY = ny * halfPx * pxH;
+      const tOffX = hOffX * 0.25;
+      const tOffY = hOffY * 0.25;
+
+      // Ensure even slow particles show a crisp elongated dash
+      const minLenPx = 2.8 * Math.max(1, pixelRatio * 0.8);
+      const endX = segLenPx < minLenPx ? hNdcX + dx * minLenPx * pxW : tNdcX;
+      const endY = segLenPx < minLenPx ? hNdcY + dy * minLenPx * pxH : tNdcY;
+
+      const hr = 0.86, hg = 0.96, hb = 1.0;
+      const tr = 0.48, tg = 0.80, tb = 1.0;
+      const ta = alpha * 0.14;
+
+      const o = streakVertCount * 7;
+      // Triangle 1: hL, hR, tR
+      pushVert(o,      hNdcX - hOffX, hNdcY - hOffY, hr, hg, hb, alpha);
+      pushVert(o + 7,  hNdcX + hOffX, hNdcY + hOffY, hr, hg, hb, alpha);
+      pushVert(o + 14, endX + tOffX,  endY + tOffY,  tr, tg, tb, ta);
+      // Triangle 2: hL, tR, tL
+      pushVert(o + 21, hNdcX - hOffX, hNdcY - hOffY, hr, hg, hb, alpha);
+      pushVert(o + 28, endX + tOffX,  endY + tOffY,  tr, tg, tb, ta);
+      pushVert(o + 35, endX - tOffX,  endY - tOffY,  tr, tg, tb, ta);
+      streakVertCount += 6;
     }
 
-    if (lineVertCount > 0) {
+    if (streakVertCount > 0) {
+      gl.disable(gl.CULL_FACE);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
       gl.useProgram(this.lineProg);
-      gl.uniformMatrix4fv(this.uLine.uTransform, false, proj);
+      gl.uniformMatrix4fv(this.uLine.uTransform, false, IDENTITY_MAT4);
       gl.uniform1f(this.uLine.uDepthBias, 0.0);
       gl.bindVertexArray(this.dynLineVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dynLineVbo);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, lBuf.subarray(0, lineVertCount * 7));
-      gl.drawArrays(gl.LINES, 0, lineVertCount);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, lBuf.subarray(0, streakVertCount * 7));
+      gl.drawArrays(gl.TRIANGLES, 0, streakVertCount);
     }
 
     // =========================================================================
@@ -1015,17 +1078,90 @@ export class WebGL2Renderer {
       const pxX = (2 * pixelRatio) / width;
       const pxY = (2 * pixelRatio) / height;
 
-      // Target Lock Diamond around locked ship
+      // Target Lock Diamond (on-screen) & Edge Directional Arrow (off-screen or behind)
       if (targetIndex !== null) {
         const lockedItem = viewObjects.find(v => v.origIdx === targetIndex);
-        if (lockedItem && lockedItem.obj.location.z > 20) {
-          const tp = this.projectToNDC(lockedItem.obj.location, sx, sy, cyOffsetNDC);
-          const rx = 14 * pxX;
-          const ry = 14 * pxY;
-          pushSeg(tp.x, tp.y + ry, tp.x + rx, tp.y, 1, 0.2, 0.2, 0.95);
-          pushSeg(tp.x + rx, tp.y, tp.x, tp.y - ry, 1, 0.2, 0.2, 0.95);
-          pushSeg(tp.x, tp.y - ry, tp.x - rx, tp.y, 1, 0.2, 0.2, 0.95);
-          pushSeg(tp.x - rx, tp.y, tp.x, tp.y + ry, 1, 0.2, 0.2, 0.95);
+        if (lockedItem) {
+          const lr = missileArmed ? 1.0 : 0.22;
+          const lg = missileArmed ? 0.22 : 0.92;
+          const lb = missileArmed ? 0.22 : 1.0;
+          const loc = lockedItem.obj.location;
+          const tp = loc.z > 20 ? this.projectToNDC(loc, sx, sy, cyOffsetNDC) : null;
+          const onScreen = tp !== null && Math.abs(tp.x) <= 0.92 && Math.abs(tp.y) <= 0.92;
+
+          if (onScreen && tp) {
+            const isStation =
+              lockedItem.obj.type === ShipType.CORIOLIS ||
+              lockedItem.obj.type === ShipType.DODEC;
+            const objSize = SHIP_DATA[lockedItem.obj.type]?.size ?? 80;
+            // Project world-space bounding radius into NDC so the frame grows accurately as you close in
+            const projHalfX = (objSize * (isStation ? 0.85 : 0.65) * sx) / Math.max(20, loc.z);
+            const projHalfY = (objSize * (isStation ? 0.85 : 0.65) * sy) / Math.max(20, loc.z);
+
+            if (isStation) {
+              const rx = Math.max(16 * pxX, Math.min(0.92, projHalfX));
+              const ry = Math.max(16 * pxY, Math.min(0.92, projHalfY));
+              const brX = Math.max(6 * pxX, Math.min(22 * pxX, rx * 0.34));
+              const brY = Math.max(6 * pxY, Math.min(22 * pxY, ry * 0.34));
+
+              // Outer corner docking brackets (keeps the station hull & slot completely unobstructed)
+              const xL = Math.max(-0.95, tp.x - rx);
+              const xR = Math.min(0.95, tp.x + rx);
+              const yT = Math.min(0.95, tp.y + ry);
+              const yB = Math.max(-0.95, tp.y - ry);
+
+              // Top-left
+              pushSeg(xL, yT, xL + brX, yT, lr, lg, lb, 0.95);
+              pushSeg(xL, yT, xL, yT - brY, lr, lg, lb, 0.95);
+              // Top-right
+              pushSeg(xR, yT, xR - brX, yT, lr, lg, lb, 0.95);
+              pushSeg(xR, yT, xR, yT - brY, lr, lg, lb, 0.95);
+              // Bottom-left
+              pushSeg(xL, yB, xL + brX, yB, lr, lg, lb, 0.95);
+              pushSeg(xL, yB, xL, yB + brY, lr, lg, lb, 0.95);
+              // Bottom-right
+              pushSeg(xR, yB, xR - brX, yB, lr, lg, lb, 0.95);
+              pushSeg(xR, yB, xR, yB + brY, lr, lg, lb, 0.95);
+            } else {
+              const rx = Math.max(14 * pxX, Math.min(64 * pxX, projHalfX));
+              const ry = Math.max(14 * pxY, Math.min(64 * pxY, projHalfY));
+              pushSeg(tp.x, tp.y + ry, tp.x + rx, tp.y, lr, lg, lb, 0.95);
+              pushSeg(tp.x + rx, tp.y, tp.x, tp.y - ry, lr, lg, lb, 0.95);
+              pushSeg(tp.x, tp.y - ry, tp.x - rx, tp.y, lr, lg, lb, 0.95);
+              pushSeg(tp.x - rx, tp.y, tp.x, tp.y + ry, lr, lg, lb, 0.95);
+            }
+          } else {
+            // Compute screen-space direction toward target (works whether left/right/above/below or behind ship)
+            let dirX = loc.x;
+            let dirY = loc.y;
+            if (Math.hypot(dirX, dirY) < 1) {
+              dirX = 0;
+              dirY = loc.z < 0 ? -1 : 1;
+            }
+            const len = Math.hypot(dirX, dirY);
+            dirX /= len;
+            dirY /= len;
+
+            const edgeR = 0.84;
+            const ax = dirX * edgeR;
+            const ay = dirY * edgeR;
+            const nx = -dirY;
+            const ny = dirX;
+            const tipLen = 11;
+            const baseBack = 4;
+            const wingW = 7;
+
+            const tipX = ax + dirX * tipLen * pxX;
+            const tipY = ay + dirY * tipLen * pxY;
+            const leftX = ax - dirX * baseBack * pxX + nx * wingW * pxX;
+            const leftY = ay - dirY * baseBack * pxY + ny * wingW * pxY;
+            const rightX = ax - dirX * baseBack * pxX - nx * wingW * pxX;
+            const rightY = ay - dirY * baseBack * pxY - ny * wingW * pxY;
+
+            pushSeg(tipX, tipY, leftX, leftY, lr, lg, lb, 0.95);
+            pushSeg(tipX, tipY, rightX, rightY, lr, lg, lb, 0.95);
+            pushSeg(leftX, leftY, rightX, rightY, lr, lg, lb, 0.85);
+          }
         }
       }
 

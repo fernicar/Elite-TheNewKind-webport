@@ -543,7 +543,7 @@ export const StarChartView = ({ type }: ChartProps) => {
   return (
     <div className="w-full h-full relative bg-black font-mono text-[24px] leading-none flex flex-col">
         {/* Header */}
-        <div className="shrink-0 w-full flex justify-center items-center gap-[1px] bg-black z-10 border-b border-green-700">
+        <div className="shrink-0 w-full flex justify-center items-center gap-2.5 px-2 py-[2px] bg-black z-10 border-b border-green-700">
             <h2 className="text-yellow-400 uppercase font-bold">
                 {type === 'GALACTIC' ? `Galactic Chart ${commander.galaxyNumber + 1}` : 'Short Range Chart'}
             </h2>

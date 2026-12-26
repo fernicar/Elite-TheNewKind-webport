@@ -370,6 +370,7 @@ export const OptionsView = () => {
     showJumpHistory,
     svgDashboard,
     bgmVolume,
+    touchControls,
   } = settings;
   const [selectedRow, setSelectedRow] = useState(0);
 
@@ -382,8 +383,9 @@ export const OptionsView = () => {
   const heatMapInfoOpts = ["Safety", "Market", "Tech"];
   const showJumpHistoryOpts = ["Off", "On"];
   const svgDashboardOpts = ["Off", "On"];
+  const touchControlsOpts = ["Off", "On"];
 
-  const numSettings = 10;
+  const numSettings = 11;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
@@ -404,6 +406,7 @@ export const OptionsView = () => {
           if (selectedRow === 7 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
+          if (selectedRow === 10 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
           if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
@@ -416,6 +419,7 @@ export const OptionsView = () => {
           if (selectedRow === 7 && e.key === 'ArrowLeft') updateSettings({ showJumpHistory: !showJumpHistory });
           if (selectedRow === 8 && e.key === 'ArrowLeft') updateSettings({ svgDashboard: !svgDashboard });
           if (selectedRow === 9) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
+          if (selectedRow === 10 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -432,6 +436,7 @@ export const OptionsView = () => {
     showJumpHistory,
     svgDashboard,
     bgmVolume,
+    touchControls,
     updateSettings,
     graphicsOpts.length,
     antiAliasOpts.length,
@@ -514,6 +519,11 @@ export const OptionsView = () => {
                     -
                 </button>
             </span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(10); updateSettings({ touchControls: !touchControls }); }}>
+            <span>Touch Controls:</span>
+            <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
         </div>
       </div>
     </div>
@@ -692,7 +702,7 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
     items: [
       { code: 'RADAR', name: '3D SCANNER', badgeColor: 'text-red-400', desc: 'Shows nearby objects around your center dot. Vertical stems show height above/below. Colors: green=station, white=ship/cargo, yellow=hostile, red=missile, magenta=locked target.' },
       { code: 'COMP', name: 'COMPASS', badgeColor: 'text-cyan-400', desc: 'Blue circle top-right of scanner pointing to the Station (or Planet). Green dot=ahead, red dot=behind.' },
-      { code: 'S/COND', name: 'STATUS LIGHT', badgeColor: 'text-yellow-400', desc: 'Top-left of scanner. S=docked/safe, green=clear, flashing yellow=caution, flashing red=danger.' },
+      { code: 'S/COND', name: 'STATUS LIGHT', badgeColor: 'text-yellow-400', desc: 'Directly below the blue compass. S=docked/safe, green=clear, flashing yellow=caution, flashing red=danger.' },
       { code: 'E', name: 'E.C.M. ACTIVE', badgeColor: 'text-white', desc: 'Bottom-left of scanner. Flashes while jamming incoming missiles (drains energy).' },
     ],
   },
@@ -703,6 +713,23 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'RL', name: 'ROLL', badgeColor: 'text-yellow-400', desc: 'Center-zero bar showing current left or right roll rate.' },
       { code: 'DC', name: 'DIVE / CLIMB', badgeColor: 'text-yellow-400', desc: 'Center-zero bar showing current pitch down or climb up rate.' },
       { code: '1-4', name: 'ENERGY BANKS', badgeColor: 'text-yellow-400', desc: 'Four stacked power and hull reserves. Recharges shields; if all 4 empty, ship is destroyed.' },
+    ],
+  },
+  {
+    title: 'CUSTOM CONTROLS & FEATURES',
+    items: [
+      { code: 'RADAR TAP', name: 'DISARM / MODE', badgeColor: 'text-red-400', desc: 'Tap the red scanner to disarm an armed missile. If no missile is armed, it toggles Battle / Landing mode.' },
+      { code: 'MODE / MOUSE', name: 'TOP-LEFT BADGES', badgeColor: 'text-cyan-400', desc: 'Battle/Landing button and Mouse lock indicator sit above the scanner. Landing softens steering for fine docking alignment.' },
+      { code: 'RLT/RRT', name: 'ROLL THRUSTERS', badgeColor: 'text-blue-400', desc: 'Hold to roll left or right. In Landing mode, roll matches the spinning Coriolis/Dodec station.' },
+      { code: 'SLT/SRT', name: 'STRAFE THRUSTERS', badgeColor: 'text-blue-400', desc: 'Hold to sidestep left or right for sliding cleanly into the docking slot or dodging fire.' },
+      { code: 'SPD+/SPD-', name: 'THROTTLE GESTURE', badgeColor: 'text-blue-400', desc: 'Tap for +2 or -2 speed. Hold and drag up or down to scrub smoothly to any speed (0-40).' },
+      { code: 'LCK/MIS', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'Tap to lock a hostile and arm a missile (tap again to fire). Slide up and hold to cycle non-hostiles every 1s without arming.' },
+      { code: 'UNM', name: 'CLEAR / DISARM', badgeColor: 'text-amber-400', desc: 'Clears the active target lock or disarms a locked missile.' },
+      { code: 'FIRE/PERM', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'Fires lasers in Battle mode. In Landing mode requests docking permission (PERM/OK), or toggles Auto-Dock (DOCK/STOP) when equipped.' },
+      { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
+      { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
+      { code: 'AA/WIRE', name: 'RETRO VISUALS', badgeColor: 'text-white', desc: 'Anti-Alias OFF drops to 0.5x chunky pixels. Wireframe renders a white Sun circle and monochrome launch/dock/jump tunnels.' },
+      { code: 'SHARE/IMP', name: '.JSON BACKUP', badgeColor: 'text-cyan-400', desc: 'Menu rows 1-2 share/export or import .json bundles containing your commander save, settings, and control bindings.' },
     ],
   },
 ];

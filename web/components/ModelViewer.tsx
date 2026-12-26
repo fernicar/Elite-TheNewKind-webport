@@ -235,9 +235,10 @@ export const ModelViewer = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   // Orbit camera state stored in refs for 60fps interaction without React re-renders
+  // Default: hero 3-quarter front view from slightly above (+Z nose faces toward camera)
   const orbitRef = useRef({
-    yaw: 0.55,
-    pitch: 0.38,
+    yaw: Math.PI - 0.55,
+    pitch: -0.36,
     zoom: 1.0,
     dragging: false,
     movedPx: 0,
@@ -281,6 +282,8 @@ export const ModelViewer = () => {
     setRot90Cols(IDENTITY_COLS);
     setRotSteps([]);
     setRotCopied(false);
+    orbitRef.current.yaw = Math.PI - 0.55;
+    orbitRef.current.pitch = -0.36;
     orbitRef.current.zoom = 1.0;
   }, []);
 
@@ -495,8 +498,9 @@ export const ModelViewer = () => {
         targetW = Math.max(1, Math.min(4096, Math.round((rect.width || logicalW) * dpr)));
         targetH = Math.max(1, Math.min(4096, Math.round((rect.height || logicalH) * dpr)));
       } else {
-        targetW = Math.max(1, Math.round(logicalW));
-        targetH = Math.max(1, Math.round(logicalH));
+        // Authentic chunky 2x retro pixel scale when Anti-Alias is OFF
+        targetW = Math.max(1, Math.round(logicalW * 0.5));
+        targetH = Math.max(1, Math.round(logicalH * 0.5));
       }
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
@@ -784,11 +788,11 @@ export const ModelViewer = () => {
     orbitRef.current.lastY = e.clientY;
     orbitRef.current.movedPx += Math.hypot(dx, dy);
 
-    // Drag right -> turn ship right; drag up -> pitch up
-    orbitRef.current.yaw += dx * 0.012;
+    // Drag right -> front of ship moves right; drag up -> front moves up
+    orbitRef.current.yaw -= dx * 0.012;
     orbitRef.current.pitch = Math.max(
       -Math.PI * 0.48,
-      Math.min(Math.PI * 0.48, orbitRef.current.pitch + dy * 0.012)
+      Math.min(Math.PI * 0.48, orbitRef.current.pitch - dy * 0.012)
     );
   };
 
