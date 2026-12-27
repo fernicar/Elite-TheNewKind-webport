@@ -468,6 +468,7 @@ export const ModelViewer = () => {
       uAtlas: gl.getUniformLocation(shipProg, 'uAtlas'),
       uAtlasMask: gl.getUniformLocation(shipProg, 'uAtlasMask'),
       uUseAtlas: gl.getUniformLocation(shipProg, 'uUseAtlas'),
+      uCloakAlpha: gl.getUniformLocation(shipProg, 'uCloakAlpha'),
     };
     const uLine = {
       uTransform: gl.getUniformLocation(lineProg, 'uTransform'),
@@ -596,6 +597,7 @@ export const ModelViewer = () => {
         gl.uniform3f(uShip.uLightDir, LIGHT_DIR.x, LIGHT_DIR.y, LIGHT_DIR.z);
         gl.uniform1i(uShip.uDepthOnly, 1);
         gl.uniform1i(uShip.uFlatMode, 0);
+        gl.uniform1f(uShip.uCloakAlpha, 1.0);
         gl.bindVertexArray(mesh.solidVao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
         gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -627,6 +629,7 @@ export const ModelViewer = () => {
         gl.uniform1i(uShip.uAtlas, 0);
         gl.uniform1i(uShip.uAtlasMask, 1);
         gl.uniform1i(uShip.uUseAtlas, showDecalsRef.current && atlas.ready ? 1 : 0);
+        gl.uniform1f(uShip.uCloakAlpha, 1.0);
         gl.bindVertexArray(mesh.solidVao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
 
