@@ -1,4 +1,5 @@
 # Elite: The New Kind - TINS Specification
+<img width="1093" height="614" alt="EliteTNKweb" src="https://github.com/user-attachments/assets/193dd526-e2df-4c57-9177-02ceae60a458" />
 
 ## 1. Project Overview
 
