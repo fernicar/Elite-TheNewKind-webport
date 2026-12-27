@@ -898,9 +898,9 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'MODE / MOUSE', name: 'TOP-LEFT BADGES', badgeColor: 'text-cyan-400', desc: 'Battle/Landing button and Mouse lock indicator sit above the scanner. Landing softens steering for fine docking alignment.' },
       {
         code: 'RLT/RRT',
-        name: 'ROLL THRUSTERS',
+        name: 'ROLL & PITCH GESTURE',
         badgeColor: 'text-blue-400',
-        desc: 'Hold to roll left or right. In Landing mode, roll matches the spinning Coriolis/Dodec station.',
+        desc: 'Hold to roll left or right; drag up or down to pitch up/down (diagonal combines roll + pitch). In Landing mode, roll matches the spinning Coriolis/Dodec station.',
         icon: (
           <span className="inline-flex items-center gap-0.5 align-middle">
             <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -917,9 +917,9 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       },
       {
         code: 'SLT/SRT',
-        name: 'STRAFE THRUSTERS',
+        name: 'STRAFE WASD GESTURE',
         badgeColor: 'text-blue-400',
-        desc: 'Hold to sidestep left or right for sliding cleanly into the docking slot or dodging fire.',
+        desc: 'Hold to strafe left or right; drag up or down for vertical strafe (WASD). Slide diagonally to combine both.',
         icon: (
           <span className="inline-flex items-center gap-0.5 align-middle">
             <svg viewBox="0 0 24 24" className="w-4 h-4 inline-block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -935,10 +935,10 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
         ),
       },
       { code: 'SPD+/SPD-', name: 'THROTTLE GESTURE', badgeColor: 'text-blue-400', desc: 'Tap for +2 or -2 speed. Hold and drag up or down to scrub smoothly to any speed (0-40).' },
-      { code: 'LCK/TRK', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'In Battle mode tap LCK to lock a hostile & arm a missile (slide up to cycle non-hostiles). In Landing mode tap TRK to cycle floating canisters, alloys, rocks, pods, and stations.' },
-      { code: 'UNM/HYPR/DJMP', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Available in both Battle and Landing modes. Clears targets, triggers HYPR when a planet is selected, GAL for galactic jump, or DJMP (Drive Jump, J). Pressing any locked button explains the exact blocker.' },
+      { code: 'LOCK/TRCK', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'In Battle mode tap LOCK to lock a hostile & arm a missile (slide up to track object). In Landing mode tap TRCK to cycle canisters, alloys, rocks, pods, and stations.' },
+      { code: 'UNM/HYPR/DJMP', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Available in both Battle and Landing modes. Clears targets, triggers HYPR when a planet is selected, GLXY for galactic jump, or DJMP (Drive Jump, J). Pressing any locked button explains the exact blocker.' },
       { code: 'SCOP', name: 'FUEL SCOOP', badgeColor: 'text-cyan-400', desc: 'In Landing mode, scoop locked canisters/alloys or skim solar fuel near a star. Pressing SCOP checks Fuel Scoops device, target/star proximity, cargo hold space, and alignment in order.' },
-      { code: 'FIRE/PERM', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'Fires lasers in Battle mode. In Landing mode requests docking permission (PERM/OK), or toggles Auto-Dock (DOCK/STOP) when equipped.' },
+      { code: 'FIRE/PERM/ESCP', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'In Battle mode hold FIRE for lasers or drag up to drop an Energy Bomb. In Landing mode shows PERM/OK (or DOCK/STOP) when a station is selected or nearby, else Escape Pod (ESCP).' },
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
       { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
       { code: 'AA/WIRE', name: 'RETRO VISUALS', badgeColor: 'text-white', desc: 'Anti-Alias OFF drops to 0.5x chunky pixels. Wireframe renders a white Sun circle and monochrome launch/dock/jump tunnels.' },

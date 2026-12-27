@@ -12,6 +12,8 @@ export const DOCKING_AHEAD_DOT_MIN = 0.88;
 export const DOCKING_ROLL_ALIGN_MIN = 0.72;
 export const FORGIVING_LANDING_MAX_SPEED = 16;
 export const FORGIVING_LANDING_SLOT_DOT_MAX = -0.5;
+export const DOCKING_PERMISSION_RANGE = 18000;
+export const STATION_PROXIMITY_RANGE = 24000;
 
 export function create_universe_object(
   type: ShipType,

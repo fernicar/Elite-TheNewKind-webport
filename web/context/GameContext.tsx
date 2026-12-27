@@ -13,7 +13,8 @@ import {
   update_universe, spawn_initial_universe, spawn_hyperspace_universe,
   create_universe_object, is_docking_aligned, STATION_MATCH_ROLL, rotate_vec_3d,
   evaluate_jump_warp, jump_warp, LOCAL_BUBBLE_RADIUS,
-  FORGIVING_LANDING_MAX_SPEED, FORGIVING_LANDING_SLOT_DOT_MAX
+  FORGIVING_LANDING_MAX_SPEED, FORGIVING_LANDING_SLOT_DOT_MAX,
+  DOCKING_PERMISSION_RANGE, STATION_PROXIMITY_RANGE
 } from '../utils/space';
 import {
   tactics, random_encounter, check_target, missile_tactics, scoop_item, explode_object,
@@ -89,6 +90,7 @@ interface GameState {
   ecmActive: number;
   condition: Condition;
   canDriveJump: boolean;
+  stationNearby: boolean;
   chartResetCounter: number;
   settings: GameSettings;
   controls: ControlsConfig;
@@ -256,6 +258,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   const [condition, setCondition] = useState<Condition>(Condition.DOCKED);
   const [canDriveJump, setCanDriveJump] = useState<boolean>(false);
   const canDriveJumpRef = useRef<boolean>(false);
+  const [stationNearby, setStationNearby] = useState<boolean>(false);
+  const stationNearbyRef = useRef<boolean>(false);
   const [chartResetCounter, setChartResetCounter] = useState<number>(0);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettingsFromStorage());
   const [controls, setControls] = useState<ControlsConfig>(() => loadControlsFromStorage());
@@ -387,12 +391,25 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   const mcountRef = useRef<number>(0);
 
   const syncCanDriveJump = useCallback((nextAutoPilot: boolean = autoPilotRef.current) => {
+    const inFlight = viewRef.current === View.FLIGHT;
     const next =
-      viewRef.current === View.FLIGHT &&
+      inFlight &&
       evaluate_jump_warp(universeRef.current, nextAutoPilot, false).allowed;
     if (canDriveJumpRef.current !== next) {
       canDriveJumpRef.current = next;
       setCanDriveJump(next);
+    }
+    const nextStationNearby =
+      inFlight &&
+      universeRef.current.some(
+        u =>
+          (u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC) &&
+          !(u.flags & FLG_DEAD) &&
+          u.distance <= STATION_PROXIMITY_RANGE
+      );
+    if (stationNearbyRef.current !== nextStationNearby) {
+      stationNearbyRef.current = nextStationNearby;
+      setStationNearby(nextStationNearby);
     }
     return next;
   }, []);
@@ -1960,8 +1977,13 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     const stationIdx = universeRef.current.findIndex(
       u => (u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC) && !(u.flags & FLG_DEAD)
     );
-    if (stationIdx === -1 || universeRef.current[stationIdx].distance > 18000) {
+    if (stationIdx === -1) {
       showTimedMessage('NO STATION IN RANGE', 1600);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
+    if (universeRef.current[stationIdx].distance > DOCKING_PERMISSION_RANGE) {
+      showTimedMessage(`APPROACH STATION (< ${DOCKING_PERMISSION_RANGE})`, 1800);
       soundManager.play(Snd.BOOP);
       return;
     }
@@ -2007,9 +2029,15 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const activateEnergyBomb = () => {
-    if (view !== View.FLIGHT || autoPilot) return;
+    if (view !== View.FLIGHT) return;
+    if (autoPilot) {
+      showTimedMessage('AUTOPILOT ACTIVE', 1500);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
     if (!commander.equipment.includes(Equipment.ENERGY_BOMB)) {
-      showTimedMessage('ENERGY BOMB NOT FITTED');
+      showTimedMessage('ENERGY BOMB NOT FITTED — BUY AT STATION', 2200);
+      soundManager.play(Snd.BOOP);
       return;
     }
 
@@ -2036,9 +2064,15 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const launchEscapePod = () => {
-    if (view !== View.FLIGHT || autoPilot) return;
+    if (view !== View.FLIGHT) return;
+    if (autoPilot) {
+      showTimedMessage('AUTOPILOT ACTIVE', 1500);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
     if (!commander.equipment.includes(Equipment.ESCAPE_POD)) {
-      showTimedMessage('ESCAPE POD NOT FITTED');
+      showTimedMessage('ESCAPE POD NOT FITTED — BUY AT STATION', 2200);
+      soundManager.play(Snd.BOOP);
       return;
     }
 
@@ -2211,7 +2245,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     }
 
     if (candidates.length === 0) {
-      showTimedMessage('NO NON-HOSTILE TARGET', 1200);
+      showTimedMessage('NO OBJECT TO TRACK', 1200);
       soundManager.play(Snd.BOOP);
       return;
     }
@@ -2399,6 +2433,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         ecmActive,
         condition,
         canDriveJump,
+        stationNearby,
         chartResetCounter,
         settings,
         controls,

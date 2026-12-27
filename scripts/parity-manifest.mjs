@@ -358,7 +358,7 @@ export const PARITY_MANIFEST = Object.fromEntries([
     rule: r('Hyperspace Jump', 'Press [H] or [HYPR] in any alert Condition when a target planet is selected (dist > 0) and fuel >= dist. Pressing when blocked shows exact reason/fuel needed.'),
   }),
   gp('space.c', 'start_galactic_hyperspace', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace')], 'Still gated on Condition.GREEN on dashboard button (Ctrl+H works anytime); skips 2-tick countdown', {
-    rule: r('Galactic Hyperdrive', 'With Galactic Drive fitted and no planet target selected, amber [GAL] appears in Condition Green (Ctrl+H anytime). Consumes drive to jump to (0x60, 0x60) next galaxy.'),
+    rule: r('Galactic Hyperdrive', 'With Galactic Drive fitted and no planet target selected, amber [GLXY] appears in Condition Green (Ctrl+H anytime). Consumes drive to jump to (0x60, 0x60) next galaxy.'),
   }),
   tech('space.c', 'display_hyper_status', 'Docked Screens', 'Skipped because hyperspace executes immediately on activation'),
   gp('space.c', 'rotate_byte_left', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'rot_byte')], '', { ruleScope: 'helper' }),
@@ -403,7 +403,7 @@ export const PARITY_MANIFEST = Object.fromEntries([
   }),
   gp('swat.c', 'time_ecm', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', { ruleScope: 'helper' }),
   gp('swat.c', 'arm_missile', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'targetMissile'), t('web/context/GameContext.tsx', 'lockHostileTarget')], '', {
-    rule: r('Missile Targeting', 'Battle [LCK] / [T] locks nearest or sighted hostile and arms a missile; tap again or [M] to fire. Slide up [LCK] or tap [TRK] to cycle non-hostiles safely.'),
+    rule: r('Missile Targeting', 'Battle [LOCK] / [T] locks nearest or sighted hostile and arms a missile; tap again or [M] to fire. Slide up [LOCK] or tap [TRCK] to track objects safely.'),
   }),
   gp('swat.c', 'unarm_missile', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'unarmMissile')], '', { ruleScope: 'helper' }),
   gp('swat.c', 'fire_missile', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'fireMissile')], '', {

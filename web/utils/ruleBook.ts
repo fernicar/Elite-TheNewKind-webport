@@ -1,6 +1,7 @@
 import { PARITY_MANIFEST } from '../../scripts/parity-manifest.mjs';
 import {
   DOCKING_AHEAD_DOT_MIN,
+  DOCKING_PERMISSION_RANGE,
   DOCKING_ROLL_ALIGN_MIN,
   DOCKING_SLOT_DOT_MAX,
   DRIVE_JUMP_MAX_STEP,
@@ -9,6 +10,7 @@ import {
   LOCAL_BUBBLE_RADIUS,
   PLANET_MASS_LOCK_DIST,
   STATION_MATCH_ROLL,
+  STATION_PROXIMITY_RANGE,
 } from './space';
 import {
   FLG_SLOW_ACTIVE_MAX,
@@ -112,6 +114,7 @@ export function getLiveConstantsGroups(): LiveConstantGroup[] {
         { label: 'Passive Solar Skim Temp', value: `CT >= ${PASSIVE_SUN_SCOOP_MIN_TEMP} (+0.1 LY/8t)` },
         { label: 'Laser Overheat Lockout', value: `LT >= ${LASER_OVERHEAT_TEMP}` },
         { label: 'Station Match Roll (Landing)', value: `${STATION_MATCH_ROLL.toFixed(2)} (256/19)` },
+        { label: 'Station PERM / Proximity Range', value: `PERM<=${DOCKING_PERMISSION_RANGE} | HUD<=${STATION_PROXIMITY_RANGE}` },
         { label: 'Standard Dock Align', value: `slot<=${DOCKING_SLOT_DOT_MAX} z>=${DOCKING_AHEAD_DOT_MIN} |ux|>=${DOCKING_ROLL_ALIGN_MIN}` },
         { label: 'Forgiving Landing Dock', value: `speed<=${FORGIVING_LANDING_MAX_SPEED} slot<${FORGIVING_LANDING_SLOT_DOT_MAX}` },
       ],

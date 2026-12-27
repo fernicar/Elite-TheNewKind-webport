@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
-import { Screen, View, Equipment, Condition } from './types';
+import { Screen, View, Equipment, Condition, ShipType, FLG_DEAD } from './types';
 import { 
   CommanderStatusView, 
   MarketPricesView, 
@@ -51,6 +51,34 @@ const IconStrafeRight = () => (
   <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M5 12h14" />
     <path d="m13 6 6 6-6 6" />
+  </svg>
+);
+
+const IconStrafeUp = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 19V5" />
+    <path d="m6 11 6-6 6 6" />
+  </svg>
+);
+
+const IconStrafeDown = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 5v14" />
+    <path d="m6 13 6 6 6-6" />
+  </svg>
+);
+
+const IconPitchUp = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m6 17 6-6 6 6" />
+    <path d="m6 11 6-6 6 6" />
+  </svg>
+);
+
+const IconPitchDown = () => (
+  <svg viewBox="0 0 24 24" className="w-7 h-7 block" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m6 7 6 6 6-6" />
+    <path d="m6 13 6 6 6-6" />
   </svg>
 );
 
@@ -1183,7 +1211,7 @@ const LockGestureButton = ({
     }
   };
 
-  const label = cycling ? 'NEXT' : missileArmed ? 'MIS' : hasTarget ? 'TGT' : 'LCK';
+  const label = cycling ? 'NEXT' : missileArmed ? 'MIS' : hasTarget ? 'TGT' : 'LOCK';
   const svgColor: FunctionButtonColor = cycling
     ? 'cyan'
     : missileArmed
@@ -1199,7 +1227,7 @@ const LockGestureButton = ({
     <button
       type="button"
       style={{ touchAction: 'none', ...classicStyle }}
-      title="Tap: lock hostile & arm missile (or fire). Slide up & hold: cycle non-hostiles"
+      title="Tap: lock hostile & arm missile (or fire). Slide up & hold: track object"
       className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
         useSvgKeys
           ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
@@ -1221,6 +1249,254 @@ const LockGestureButton = ({
         }`}
       >
         {label}
+      </span>
+    </button>
+  );
+};
+
+const AxisGestureButton = ({
+  primaryAction,
+  upAction,
+  downAction,
+  leftAction,
+  rightAction,
+  primaryIcon,
+  upIcon,
+  downIcon,
+  leftIcon,
+  rightIcon,
+  ariaLabel,
+  title,
+  onSyncActions,
+}: {
+  primaryAction: ControlAction;
+  upAction: ControlAction;
+  downAction: ControlAction;
+  leftAction?: ControlAction;
+  rightAction?: ControlAction;
+  primaryIcon: React.ReactNode;
+  upIcon: React.ReactNode;
+  downIcon: React.ReactNode;
+  leftIcon?: React.ReactNode;
+  rightIcon?: React.ReactNode;
+  ariaLabel: string;
+  title: string;
+  onSyncActions: (prevActions: ControlAction[], nextActions: ControlAction[]) => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [gestureDir, setGestureDir] = useState<'PRIMARY' | 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'>('PRIMARY');
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startXRef = React.useRef(0);
+  const startYRef = React.useRef(0);
+  const activeActionsRef = React.useRef<ControlAction[]>([]);
+  const syncCbRef = React.useRef(onSyncActions);
+  syncCbRef.current = onSyncActions;
+
+  const updateHeld = (nextActions: ControlAction[], nextDir: 'PRIMARY' | 'UP' | 'DOWN' | 'LEFT' | 'RIGHT') => {
+    const prev = activeActionsRef.current;
+    const same =
+      prev.length === nextActions.length &&
+      prev.every((a, idx) => a === nextActions[idx]);
+    if (!same) {
+      activeActionsRef.current = nextActions;
+      syncCbRef.current(prev, nextActions);
+    }
+    setGestureDir(curr => (curr === nextDir ? curr : nextDir));
+  };
+
+  useEffect(() => {
+    return () => {
+      if (activeActionsRef.current.length > 0) {
+        syncCbRef.current(activeActionsRef.current, []);
+        activeActionsRef.current = [];
+      }
+    };
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startXRef.current = e.clientX;
+    startYRef.current = e.clientY;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+    updateHeld([primaryAction], 'PRIMARY');
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const dx = e.clientX - startXRef.current;
+    const dy = startYRef.current - e.clientY; // positive = drag up
+    const VERT_THRESHOLD = 10;
+    const HORIZ_THRESHOLD = 14;
+
+    if (Math.abs(dy) >= VERT_THRESHOLD) {
+      const vertAction = dy >= VERT_THRESHOLD ? upAction : downAction;
+      const dir: 'UP' | 'DOWN' = dy >= VERT_THRESHOLD ? 'UP' : 'DOWN';
+      const next: ControlAction[] = [vertAction];
+      if (leftAction && dx <= -HORIZ_THRESHOLD) next.push(leftAction);
+      else if (rightAction && dx >= HORIZ_THRESHOLD) next.push(rightAction);
+      updateHeld(next, dir);
+      return;
+    }
+
+    if (leftAction && dx <= -HORIZ_THRESHOLD) {
+      updateHeld([leftAction], leftAction === primaryAction ? 'PRIMARY' : 'LEFT');
+    } else if (rightAction && dx >= HORIZ_THRESHOLD) {
+      updateHeld([rightAction], rightAction === primaryAction ? 'PRIMARY' : 'RIGHT');
+    } else {
+      updateHeld([primaryAction], 'PRIMARY');
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    pointerIdRef.current = null;
+    updateHeld([], 'PRIMARY');
+    setPressed(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+  };
+
+  const svgColor: FunctionButtonColor = gestureDir !== 'PRIMARY' ? 'cyan' : 'blue';
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, pressed) : undefined;
+  const shownIcon =
+    gestureDir === 'UP'
+      ? upIcon
+      : gestureDir === 'DOWN'
+      ? downIcon
+      : gestureDir === 'LEFT' && leftIcon
+      ? leftIcon
+      : gestureDir === 'RIGHT' && rightIcon
+      ? rightIcon
+      : primaryIcon;
+
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      title={title}
+      style={{ touchAction: 'none', ...classicStyle }}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${pressed ? palette.textActive : palette.text}`
+          : `${pressed ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onLostPointerCapture={finish}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={pressed} />}
+      <span
+        className={`relative z-10 px-0.5 flex items-center justify-center ${
+          useSvgKeys
+            ? (pressed ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (pressed ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {shownIcon}
+      </span>
+    </button>
+  );
+};
+
+const FireGestureButton = ({
+  onHoldStart,
+  onHoldEnd,
+  onTriggerEnergyBomb,
+}: {
+  onHoldStart: (action: ControlAction) => void;
+  onHoldEnd: (action: ControlAction) => void;
+  onTriggerEnergyBomb: () => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [bombMode, setBombMode] = useState(false);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startYRef = React.useRef(0);
+  const bombTriggeredRef = React.useRef(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startYRef.current = e.clientY;
+    bombTriggeredRef.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+    setBombMode(false);
+    onHoldStart('fireLaser');
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId || bombTriggeredRef.current) return;
+    if (startYRef.current - e.clientY >= 16) {
+      bombTriggeredRef.current = true;
+      onHoldEnd('fireLaser');
+      setBombMode(true);
+      onTriggerEnergyBomb();
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const didTriggerBomb = bombTriggeredRef.current;
+    pointerIdRef.current = null;
+    bombTriggeredRef.current = false;
+    setPressed(false);
+    setBombMode(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    if (!didTriggerBomb) {
+      onHoldEnd('fireLaser');
+    }
+  };
+
+  const svgColor: FunctionButtonColor = bombMode ? 'amber' : 'red';
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, pressed) : undefined;
+
+  return (
+    <button
+      type="button"
+      aria-label="Fire laser (drag up for Energy Bomb)"
+      title="Hold: fire laser. Drag up: detonate Energy Bomb"
+      style={{ touchAction: 'none', ...classicStyle }}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${pressed ? palette.textActive : palette.text}`
+          : `${pressed ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onLostPointerCapture={finish}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={pressed} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (pressed ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (pressed ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {bombMode ? 'BOMB' : 'FIRE'}
       </span>
     </button>
   );
@@ -1361,8 +1637,8 @@ const CONTINUOUS_ACTIONS: ControlAction[] = [
 
 const GameInterface = () => {
   const { 
-      setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump,
-      flightMode, flightStateRef, targetIndex, missileArmed, dockingPermission, invincible,
+      setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump, stationNearby,
+      flightMode, flightStateRef, universe, targetIndex, missileArmed, dockingPermission, invincible,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
       loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
       cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatToggleInvincible,
@@ -1552,6 +1828,19 @@ const GameInterface = () => {
     heldControls.current.delete(action);
   }, [heldControls]);
 
+  const handleAxisGestureSync = React.useCallback((prevActions: ControlAction[], nextActions: ControlAction[]) => {
+    for (const a of prevActions) {
+      if (!nextActions.includes(a)) {
+        heldPanelActionsRef.current.delete(a);
+        heldControls.current.delete(a);
+      }
+    }
+    for (const a of nextActions) {
+      heldPanelActionsRef.current.add(a);
+      heldControls.current.add(a);
+    }
+  }, [heldControls]);
+
   // Clear any panel-held continuous actions when docking or switching Battle/Landing mode
   useEffect(() => {
     for (const action of heldPanelActionsRef.current) {
@@ -1638,7 +1927,7 @@ const GameInterface = () => {
       return (
         <FunctionButton
           key={key}
-          label="GAL"
+          label="GLXY"
           color="amber"
           onClick={galacticHyperspace}
         />
@@ -1669,6 +1958,44 @@ const GameInterface = () => {
     />
   );
 
+  const renderRollGestureButton = (key: string, primaryAction: 'rollLeft' | 'rollRight') => (
+    <AxisGestureButton
+      key={key}
+      primaryAction={primaryAction}
+      upAction="pitchUp"
+      downAction="pitchDown"
+      leftAction="rollLeft"
+      rightAction="rollRight"
+      primaryIcon={primaryAction === 'rollLeft' ? <IconRollLeft /> : <IconRollRight />}
+      upIcon={<IconPitchUp />}
+      downIcon={<IconPitchDown />}
+      leftIcon={<IconRollLeft />}
+      rightIcon={<IconRollRight />}
+      ariaLabel={primaryAction === 'rollLeft' ? 'Roll Left (drag up/down to pitch)' : 'Roll Right (drag up/down to pitch)'}
+      title="Hold: roll. Drag up/down: pitch up/down (diagonal: roll + pitch)"
+      onSyncActions={handleAxisGestureSync}
+    />
+  );
+
+  const renderStrafeGestureButton = (key: string, primaryAction: 'strafeLeft' | 'strafeRight') => (
+    <AxisGestureButton
+      key={key}
+      primaryAction={primaryAction}
+      upAction="strafeUp"
+      downAction="strafeDown"
+      leftAction="strafeLeft"
+      rightAction="strafeRight"
+      primaryIcon={primaryAction === 'strafeLeft' ? <IconStrafeLeft /> : <IconStrafeRight />}
+      upIcon={<IconStrafeUp />}
+      downIcon={<IconStrafeDown />}
+      leftIcon={<IconStrafeLeft />}
+      rightIcon={<IconStrafeRight />}
+      ariaLabel={primaryAction === 'strafeLeft' ? 'Strafe Left (drag up/down for W/S strafe)' : 'Strafe Right (drag up/down for W/S strafe)'}
+      title="Hold: strafe left/right. Drag up/down: strafe up/down (WASD)"
+      onSyncActions={handleAxisGestureSync}
+    />
+  );
+
   const renderSpdButton = (key: string, label: string, stepDelta: number, onStep: () => void) => (
     <SpeedGestureButton
       key={key}
@@ -1681,10 +2008,36 @@ const GameInterface = () => {
   );
 
   const hasDockingComputer = commander.equipment.includes(Equipment.DOCK_COMP);
+  const hasEscapePod = commander.equipment.includes(Equipment.ESCAPE_POD);
+  const targetObj = targetIndex !== null ? universe.current[targetIndex] : undefined;
+  const isStationSelected = Boolean(
+    targetObj &&
+    !(targetObj.flags & FLG_DEAD) &&
+    (targetObj.type === ShipType.CORIOLIS || targetObj.type === ShipType.DODEC)
+  );
+  const showStationDockAction = autoPilot || isStationSelected || stationNearby;
 
   const renderFireOrDockButton = (key: string) => {
     if (flightMode === 'BATTLE') {
-      return renderBlueHold(key, 'FIRE', 'fireLaser', 'red');
+      return (
+        <FireGestureButton
+          key={key}
+          onHoldStart={handlePanelHoldStart}
+          onHoldEnd={handlePanelHoldEnd}
+          onTriggerEnergyBomb={activateEnergyBomb}
+        />
+      );
+    }
+    if (!showStationDockAction) {
+      return (
+        <FunctionButton
+          key={key}
+          label="ESCP"
+          color={hasEscapePod ? 'amber' : 'blue'}
+          onClick={launchEscapePod}
+          ariaLabel="Launch Escape Pod"
+        />
+      );
     }
     if (hasDockingComputer) {
       return (
@@ -1728,8 +2081,8 @@ const GameInterface = () => {
         renderBlueTap('lb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue'),
       ]
     : [
-        renderBlueHold('lb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left'),
-        renderBlueHold('lb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left'),
+        renderRollGestureButton('lb-rlt', 'rollLeft'),
+        renderStrafeGestureButton('lb-slt', 'strafeLeft'),
         renderUnmOrHyprButton('lb-unm'),
         renderSpdButton('lb-spdp', 'SPD+', 2, increaseSpeed),
         renderSpdButton('lb-spdm', 'SPD-', -2, decreaseSpeed),
@@ -1745,13 +2098,13 @@ const GameInterface = () => {
         renderBlueTap('rb-d-quit', 'QUIT', resetGame, 'red'),
       ]
     : [
-        renderBlueHold('rb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right'),
-        renderBlueHold('rb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right'),
+        renderRollGestureButton('rb-rrt', 'rollRight'),
+        renderStrafeGestureButton('rb-srt', 'strafeRight'),
         isLandingMode
           ? renderBlueTap('rb-scop', 'SCOP', activateFuelScoop, hasFuelScoops ? 'cyan' : 'blue', undefined, 'Fuel Scoop')
           : renderBlueTap('rb-ecm', 'ECM', activateECM, hasECM ? 'cyan' : 'blue', undefined, 'E.C.M.'),
         isLandingMode
-          ? renderBlueTap('rb-trk', 'TRK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Cargo / Station')
+          ? renderBlueTap('rb-trk', 'TRCK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Object / Station')
           : renderLockButton('rb-lck'),
         renderFireOrDockButton('rb-fire'),
       ];
@@ -1768,7 +2121,7 @@ const GameInterface = () => {
           <FunctionButton label={"F2\nREAR"} onClick={() => !isDocked && setScreen(Screen.REAR_VIEW)} active={currentScreen === Screen.REAR_VIEW} />
           <FunctionButton label={"F3\nLEFT"} onClick={() => !isDocked && setScreen(Screen.LEFT_VIEW)} active={currentScreen === Screen.LEFT_VIEW} />
           <FunctionButton label={isDocked ? "F4\nEQIP" : "F4\nRGHT"} onClick={() => isDocked ? setScreen(Screen.EQUIP_SHIP) : setScreen(Screen.RIGHT_VIEW)} active={currentScreen === Screen.RIGHT_VIEW || currentScreen === Screen.EQUIP_SHIP} />
-          <FunctionButton label={"F5\nGAL"} onClick={() => setScreen(Screen.GALACTIC_CHART)} active={currentScreen === Screen.GALACTIC_CHART} />
+          <FunctionButton label={"F5\nGLXY"} onClick={() => setScreen(Screen.GALACTIC_CHART)} active={currentScreen === Screen.GALACTIC_CHART} />
       </div>
   );
 
@@ -1776,9 +2129,9 @@ const GameInterface = () => {
       <div className={`grid ${isLandscape ? 'grid-rows-5' : 'grid-cols-5'} gap-[1px] w-full h-full min-h-0 min-w-0`}>
           <FunctionButton label={"F6\nLOCL"} onClick={() => setScreen(Screen.SHORT_RANGE_CHART)} active={currentScreen === Screen.SHORT_RANGE_CHART} />
           <FunctionButton label={"F7\nDATA"} onClick={() => setScreen(Screen.PLANET_DATA)} active={currentScreen === Screen.PLANET_DATA} />
-          <FunctionButton label={"F8\nMKT"} onClick={() => setScreen(Screen.MARKET_PRICES)} active={currentScreen === Screen.MARKET_PRICES} />
+          <FunctionButton label={"F8\nMRKT"} onClick={() => setScreen(Screen.MARKET_PRICES)} active={currentScreen === Screen.MARKET_PRICES} />
           <FunctionButton label={"F9\nSTAT"} onClick={() => setScreen(Screen.CMDR_STATUS)} active={currentScreen === Screen.CMDR_STATUS} />
-          <FunctionButton label={"F10\nINV"} onClick={() => setScreen(Screen.INVENTORY)} active={currentScreen === Screen.INVENTORY} />
+          <FunctionButton label={"F10\nINVT"} onClick={() => setScreen(Screen.INVENTORY)} active={currentScreen === Screen.INVENTORY} />
       </div>
   );
 
@@ -1789,8 +2142,8 @@ const GameInterface = () => {
   );
 
   // Portrait Bottom Panel (2x5 = 10 persistent blue slots):
-  // Flight Row 1: Roll Left | Roll Right | SPD+ | UNM/HYPR | ECM
-  // Flight Row 2: Strafe Left | Strafe Right | SPD- | LCK | FIRE (or PERM/DOCK in LANDING)
+  // Flight Row 1: Roll Left | Roll Right | SPD+ | UNM/HYPR | ECM (or SCOP)
+  // Flight Row 2: Strafe Left | Strafe Right | SPD- | LOCK (or TRCK) | FIRE (or PERM/DOCK/ESCP in LANDING)
   // Docked Row 1: SAVE | LOAD | SHARE | IMP | SET
   // Docked Row 2: KEYS | DOCS | 3D | GitHub | QUIT
   const portraitSpacecraftControls = (
@@ -1811,19 +2164,19 @@ const GameInterface = () => {
               </>
           ) : (
               <>
-                  {renderBlueHold('pb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left')}
-                  {renderBlueHold('pb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right')}
+                  {renderRollGestureButton('pb-rlt', 'rollLeft')}
+                  {renderRollGestureButton('pb-rrt', 'rollRight')}
                   {renderSpdButton('pb-spdp', 'SPD+', 2, increaseSpeed)}
                   {renderUnmOrHyprButton('pb-unm')}
                   {isLandingMode
                     ? renderBlueTap('pb-scop', 'SCOP', activateFuelScoop, hasFuelScoops ? 'cyan' : 'blue', undefined, 'Fuel Scoop')
                     : renderBlueTap('pb-ecm', 'ECM', activateECM, hasECM ? 'cyan' : 'blue', undefined, 'E.C.M.')}
 
-                  {renderBlueHold('pb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left')}
-                  {renderBlueHold('pb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right')}
+                  {renderStrafeGestureButton('pb-slt', 'strafeLeft')}
+                  {renderStrafeGestureButton('pb-srt', 'strafeRight')}
                   {renderSpdButton('pb-spdm', 'SPD-', -2, decreaseSpeed)}
                   {isLandingMode
-                    ? renderBlueTap('pb-trk', 'TRK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Cargo / Station')
+                    ? renderBlueTap('pb-trk', 'TRCK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Object / Station')
                     : renderLockButton('pb-lck')}
                   {renderFireOrDockButton('pb-fire')}
               </>

@@ -260,7 +260,7 @@ export const TouchControls = ({
             activeClassName="!bg-blue-500/60 !text-black !border-blue-200"
           />
           <TapButton
-            label={hasLock ? 'MSL' : 'LCK'}
+            label={hasLock ? 'MSL' : 'LOCK'}
             ariaLabel={hasLock ? 'Fire missile' : 'Lock missile'}
             onPress={hasLock ? fireMissile : targetMissile}
             className={
