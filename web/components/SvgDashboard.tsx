@@ -4,13 +4,11 @@ import { ShipType, FLG_ANGRY, FLG_HOSTILE, Condition, Screen } from '../types';
 import { projectScannerBlip, shouldRenderFrame } from '../utils/space';
 import { FPS_LIMIT_VALUES } from '../utils/storage';
 import {
+  DEFAULT_SVG_DASHBOARD_LAYOUT,
   SVG_DASH_H,
   SVG_DASH_W,
-  SVG_DASHBOARD_LAYOUT_EVENT,
-  SvgDashboardLayout,
   computeCircleCompensateX,
   getDashboardGridGeometry,
-  loadSvgDashboardLayout,
 } from './svgDashboardLayout';
 
 const MAX_SCANNER_BLIPS = 32;
@@ -32,7 +30,6 @@ const R_BAR_H = 11;
 export const SvgDashboard = () => {
   const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen, witchspace, settings } = useGame();
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState<SvgDashboardLayout>(() => loadSvgDashboardLayout());
   const [circleScaleX, setCircleScaleX] = useState(1);
 
   // Refs synced with latest game state for smooth zero-re-render RAF updates
@@ -45,29 +42,7 @@ export const SvgDashboard = () => {
   const currentScreenRef = useRef(currentScreen);
   const witchspaceRef = useRef(witchspace);
   const settingsRef = useRef(settings);
-  const layoutRef = useRef(layout);
   const drawOnceRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => { layoutRef.current = layout; }, [layout]);
-
-  // Listen for live layout updates applied from the Dashboard Tracer helper
-  useEffect(() => {
-    const onLayoutChange = (e: Event) => {
-      const detail = (e as CustomEvent<SvgDashboardLayout>).detail;
-      if (detail) {
-        setLayout(detail);
-        layoutRef.current = detail;
-        drawOnceRef.current?.();
-      } else {
-        const next = loadSvgDashboardLayout();
-        setLayout(next);
-        layoutRef.current = next;
-        drawOnceRef.current?.();
-      }
-    };
-    window.addEventListener(SVG_DASHBOARD_LAYOUT_EVENT, onLayoutChange);
-    return () => window.removeEventListener(SVG_DASHBOARD_LAYOUT_EVENT, onLayoutChange);
-  }, []);
 
   // Measure actual dashboard aspect ratio so circular instruments (compass/safe) stay true circles
   useEffect(() => {
@@ -202,7 +177,7 @@ export const SvgDashboard = () => {
       }
 
       // Compass dot (tracks Space Station or Planet; disabled in Witchspace)
-      const cp = layoutRef.current.compass;
+      const cp = DEFAULT_SVG_DASHBOARD_LAYOUT.compass;
       const station = univ.find(u => u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC);
       const target = witchspaceRef.current ? undefined : (station || univ.find(u => u.type === ShipType.PLANET));
       if (target && compassDotRef.current && compassGlowRef.current) {
@@ -274,7 +249,7 @@ export const SvgDashboard = () => {
       let blipIdx = 0;
       if (cond !== Condition.DOCKED) {
       const policeFlash = Math.floor(Date.now() / 160) % 2 === 0;
-      const gLayout = layoutRef.current.grid;
+      const gLayout = DEFAULT_SVG_DASHBOARD_LAYOUT.grid;
       const scannerBounds = { cx: gLayout.cx, cy: gLayout.cy, rx: gLayout.rx, ry: gLayout.ry };
       for (let i = 0; i < univ.length && blipIdx < MAX_SCANNER_BLIPS; i++) {
         const obj = univ[i];
@@ -391,7 +366,7 @@ export const SvgDashboard = () => {
     if (condition === Condition.DOCKED) {
       drawOnceRef.current?.();
     }
-  }, [condition, currentScreen, commander.fuel, commander.missiles, flightState, ecmActive, targetIndex, missileArmed, witchspace, settings.fpsLimit, layout]);
+  }, [condition, currentScreen, commander.fuel, commander.missiles, flightState, ecmActive, targetIndex, missileArmed, witchspace, settings.fpsLimit]);
 
   // Maximized gauge rows geometry (tight spacing, giant labels)
   const leftShieldRows = [
@@ -416,7 +391,7 @@ export const SvgDashboard = () => {
     { cellY: 136, barY: 140, textY: 154 },
   ];
 
-  const { grid, coin, compass, ecm, safe, plate } = layout;
+  const { grid, coin, compass, ecm, safe, plate } = DEFAULT_SVG_DASHBOARD_LAYOUT;
   const gridGeom = getDashboardGridGeometry(grid);
   const scaleXStr = circleScaleX.toFixed(4);
   const plateTopLeft = plate.cx - plate.topW / 2;

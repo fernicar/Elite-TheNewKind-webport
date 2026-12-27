@@ -17,7 +17,6 @@ import { StarChartView } from './components/StarCharts';
 import { Dashboard } from './components/Dashboard';
 import { SpaceView } from './components/SpaceView';
 import { ModelViewer } from './components/ModelViewer';
-import { DashboardTracer } from './components/DashboardTracer';
 import { soundManager, Snd } from './utils/sound';
 import { assetManager, AssetKeys } from './utils/assets';
 import { SHIP_DATA } from './data/shipData';
@@ -2372,7 +2371,6 @@ const GameInterface = () => {
   const [showMenu, setShowMenu] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
   const [showRecorderSettings, setShowRecorderSettings] = useState(false);
-  const [showDashboardTracer, setShowDashboardTracer] = useState(false);
   const [recorderSettings, setRecorderSettings] = useState<WebmRecorderSettings>(() => loadWebmSettings());
   const [recordingStatus, setRecordingStatus] = useState<'IDLE' | 'RECORDING' | 'FINALIZING'>('IDLE');
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -2686,12 +2684,6 @@ const GameInterface = () => {
                                   CFG
                               </button>
                           </div>
-                          <button
-                              className="text-left text-cyan-300 hover:bg-cyan-900 hover:text-white uppercase leading-none"
-                              onClick={() => { setShowMenu(false); setShowDashboardTracer(true); }}
-                          >
-                              9. DASHBOARD TRACER
-                          </button>
                           
                           <div className="border-t border-green-700 mt-[2px] pt-[2px]">
                               <button 
@@ -2728,11 +2720,6 @@ const GameInterface = () => {
                           </div>
                       </div>
                   </div>
-              )}
-
-              {/* Interactive SVG Dashboard Layout Tracer */}
-              {showDashboardTracer && (
-                  <DashboardTracer onClose={() => setShowDashboardTracer(false)} />
               )}
 
               {/* WebM Recorder Settings Modal (Drag UP from [REC] or CFG in Menu) */}
