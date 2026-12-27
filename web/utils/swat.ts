@@ -1,7 +1,8 @@
 import {
   UniverseObject, ShipType, Vector3, FLG_DEAD, FLG_REMOVE, FLG_INACTIVE,
   FLG_ANGRY, FLG_FLY_TO_PLANET, FLG_FLY_TO_STATION, FLG_HAS_ECM, FLG_HOSTILE,
-  FLG_FIRING, FLG_EXPLOSION, Commander, Unit, StockItem, Equipment, Screen
+  FLG_FIRING, FLG_EXPLOSION, FLG_SLOW, FLG_BOLD, FLG_POLICE, FLG_CLOAKED,
+  Commander, Unit, StockItem, Equipment, Screen
 } from '../types';
 import { unit_vector, vector_dot_product, create_init_matrix } from './vector';
 import { rand255, randint } from './random';
@@ -11,6 +12,50 @@ import { soundManager, Snd } from './sound';
 import { auto_pilot_ship } from './pilot';
 
 const CNT2 = 0.223;
+export const PLANET_LANDING_RADIUS = 25500;
+export const FUEL_SCOOP_BUTTON_RANGE = 650;
+export const SUN_SCOOP_MAX_DISTANCE = 65000;
+export const SUN_SCOOP_MIN_CABIN_TEMP = 140;
+export const PASSIVE_SUN_SCOOP_MIN_TEMP = 224;
+export const LEGAL_AGGRO_THRESHOLD = 64;
+export const STATION_MAX_VIPERS = 4;
+export const STATION_VIPER_SPAWN_THRESHOLD = 240;
+export const SHUTTLE_SPAWN_THRESHOLD = 253;
+export const LASER_OVERHEAT_TEMP = 242;
+export const MAX_FUEL_LEVEL = 70;
+export const LOW_ENERGY_ESCAPE_DIVISOR = 8;
+export const FLG_SLOW_ACTIVE_MAX = 50;
+
+// Exact initial_flags[NO_OF_SHIPS + 1] table from original swat.c:53-89
+export const INITIAL_FLAGS: Partial<Record<ShipType, number>> = {
+  [ShipType.ESCAPE_CAPSULE]: FLG_SLOW | FLG_FLY_TO_PLANET,
+  [ShipType.ALLOY]: FLG_INACTIVE,
+  [ShipType.CARGO]: FLG_INACTIVE,
+  [ShipType.BOULDER]: FLG_INACTIVE,
+  [ShipType.ASTEROID]: FLG_INACTIVE,
+  [ShipType.ROCK]: FLG_INACTIVE,
+  [ShipType.SHUTTLE]: FLG_FLY_TO_PLANET | FLG_SLOW,
+  [ShipType.TRANSPORTER]: FLG_FLY_TO_PLANET | FLG_SLOW,
+  [ShipType.ANACONDA]: FLG_SLOW,
+  [ShipType.HERMIT]: FLG_SLOW,
+  [ShipType.VIPER]: FLG_BOLD | FLG_POLICE,
+  [ShipType.SIDEWINDER]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.MAMBA]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.KRAIT]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.ADDER]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.GECKO]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.COBRA1]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.WORM]: FLG_SLOW | FLG_ANGRY,
+  [ShipType.COBRA3_LONE]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.ASP2]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.PYTHON_LONE]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.FER_DE_LANCE]: FLG_POLICE,
+  [ShipType.MORAY]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.THARGOID]: FLG_BOLD | FLG_ANGRY,
+  [ShipType.THARGLET]: FLG_ANGRY,
+  [ShipType.CONSTRICTOR]: FLG_ANGRY,
+  [ShipType.COUGAR]: FLG_POLICE | FLG_CLOAKED,
+};
 
 // --- Authentic 3D AI Tracking (ported from swat.c) ---
 
@@ -54,6 +99,7 @@ export function create_other_ship(type: ShipType, universe: UniverseObject[]): n
   if (rand255() > 127) y = -y;
 
   const newShip = create_universe_object(type, x, y, z, rotmat);
+  newShip.flags = INITIAL_FLAGS[type] ?? 0;
   const data = SHIP_DATA[type];
   if (data) {
     newShip.energy = data.energy;
@@ -84,6 +130,7 @@ export function launch_enemy(
 
   newShip.rotx = parent.rotx;
   newShip.rotz = parent.rotz;
+  newShip.flags = INITIAL_FLAGS[type] ?? 0;
 
   const data = SHIP_DATA[type];
   if (data) {
@@ -99,6 +146,9 @@ export function launch_enemy(
   }
 
   newShip.flags |= flags;
+  // Original swat.c:252-253 (ns->rotz /= 2; ns->rotz *= 2;): truncates -127 -> -126
+  // so launched ships smoothly damp out their inherited station spin instead of spinning forever.
+  newShip.rotz = Math.trunc(newShip.rotz / 2) * 2;
   newShip.bravery = bravery;
 
   if (type === ShipType.CARGO || type === ShipType.ALLOY || type === ShipType.ROCK) {
@@ -110,6 +160,19 @@ export function launch_enemy(
   universe.push(newShip);
 }
 
+export function make_angry(ship: UniverseObject): void {
+  if (ship.flags & FLG_INACTIVE) return;
+  if (ship.type === ShipType.CORIOLIS || ship.type === ShipType.DODEC) {
+    ship.flags |= FLG_ANGRY;
+    return;
+  }
+  if (ship.type > ShipType.ROCK) {
+    ship.rotx = 4;
+    ship.acceleration = 2;
+    ship.flags |= FLG_ANGRY;
+  }
+}
+
 function launch_shuttle(un: number, universe: UniverseObject[]): void {
   let n_transporter = 0;
   let n_shuttle = 0;
@@ -119,7 +182,7 @@ function launch_shuttle(un: number, universe: UniverseObject[]): void {
     if (obj.type === ShipType.SHUTTLE) n_shuttle++;
   }
 
-  if (n_transporter > 0 || n_shuttle > 0 || rand255() < 253) return;
+  if (n_transporter > 0 || n_shuttle > 0 || rand255() < SHUTTLE_SPAWN_THRESHOLD) return;
 
   const type = rand255() & 1 ? ShipType.SHUTTLE : ShipType.TRANSPORTER;
   launch_enemy(un, type, FLG_HAS_ECM | FLG_FLY_TO_PLANET, 113, universe);
@@ -154,7 +217,8 @@ export function scoop_item(
   universe: UniverseObject[],
   commander: Commander,
   market: StockItem[],
-  onMessage: (msg: string) => void
+  onMessage: (msg: string) => void,
+  options?: { bypassGeometryCheck?: boolean }
 ): { damage: number; captured: boolean } {
   const obj = universe[un];
   if (!obj || (obj.flags & FLG_DEAD)) return { damage: 0, captured: false };
@@ -171,8 +235,9 @@ export function scoop_item(
     obj.type === ShipType.ROCK ||
     obj.type === ShipType.ESCAPE_CAPSULE;
 
-  // Authentic Elite fuel scoop requires object to be in lower half (y < 0)
-  if (!hasScoop || cargoFull || !isScoopable || obj.location.y >= 20) {
+  // Authentic Elite fuel scoop requires object to be in lower half (y < 20)
+  const geometryBlocked = !options?.bypassGeometryCheck && obj.location.y >= 20;
+  if (!hasScoop || cargoFull || !isScoopable || geometryBlocked) {
     explode_object(un, universe);
     const damage = Math.floor(obj.energy / 2) + 10;
     soundManager.play(Snd.CRASH);
@@ -287,13 +352,103 @@ export function missile_tactics(un: number, universe: UniverseObject[], ecmActiv
   }
 }
 
+export function isScoopableType(type: ShipType): boolean {
+  return (
+    type === ShipType.CARGO ||
+    type === ShipType.ALLOY ||
+    type === ShipType.ROCK ||
+    type === ShipType.ESCAPE_CAPSULE
+  );
+}
+
+export type FuelScoopDecision =
+  | { action: 'BLOCKED'; message: string }
+  | { action: 'SCOOP_SUN'; message: string; fuelGain: number }
+  | { action: 'SCOOP_ITEM'; message: string; targetIdx: number };
+
+/**
+ * Evaluates the [SCOP] button in teaching order:
+ * 1. No Fuel Scoops device fitted
+ * 2. Neither in star-skimming proximity nor locked onto floating scoopable cargo/alloy/rock/pod
+ * 3. No cargo bay space (or fuel tank already full for star-skimming)
+ * 4. Target distance / nose-over-target alignment
+ */
+export function evaluate_fuel_scoop(
+  universe: UniverseObject[],
+  commander: Commander,
+  market: StockItem[],
+  targetIndex: number | null,
+  cabinTemp: number = 30
+): FuelScoopDecision {
+  if (!commander.equipment.includes(Equipment.FUEL_SCOOPS)) {
+    return { action: 'BLOCKED', message: 'NO FUEL SCOOPS FITTED' };
+  }
+
+  const target = targetIndex !== null ? universe[targetIndex] : undefined;
+  const lockedScoopable =
+    target &&
+    !(target.flags & FLG_DEAD) &&
+    isScoopableType(target.type);
+
+  if (!lockedScoopable) {
+    const sun = universe.find(u => u.type === ShipType.SUN);
+    const nearSun =
+      Boolean(sun && sun.distance <= SUN_SCOOP_MAX_DISTANCE) ||
+      cabinTemp >= SUN_SCOOP_MIN_CABIN_TEMP;
+
+    if (nearSun) {
+      if (commander.fuel >= 70) {
+        return { action: 'BLOCKED', message: 'FUEL TANK ALREADY FULL' };
+      }
+      const fuelGain = Math.min(70 - commander.fuel, 10);
+      return {
+        action: 'SCOOP_SUN',
+        message: `SCOOPING SOLAR FUEL (+${(fuelGain / 10).toFixed(1)} LY)`,
+        fuelGain,
+      };
+    }
+
+    return { action: 'BLOCKED', message: 'NOT NEAR STAR — LOCK FLOATING CARGO' };
+  }
+
+  const cargoUsed = commander.currentCargo.reduce(
+    (acc, qty, idx) => (market[idx]?.units === Unit.TONNES ? acc + qty : acc),
+    0
+  );
+  if (cargoUsed >= commander.cargoCapacity) {
+    return { action: 'BLOCKED', message: 'NO CARGO SPACE — HOLD FULL' };
+  }
+
+  if (target.distance > FUEL_SCOOP_BUTTON_RANGE) {
+    return {
+      action: 'BLOCKED',
+      message: `TOO FAR (${Math.round(target.distance)}) — FLY CLOSER`,
+    };
+  }
+
+  if (target.location.y >= 20) {
+    return { action: 'BLOCKED', message: 'PITCH UP — SCOOP IS UNDER BELLY' };
+  }
+
+  return {
+    action: 'SCOOP_ITEM',
+    message: 'SCOOPING...',
+    targetIdx: targetIndex as number,
+  };
+}
+
 // --- Main 3D AI Update (ported from swat.c tactics) ---
 
-export function tactics(un: number, universe: UniverseObject[], mcount: number): void {
+export function tactics(
+  un: number,
+  universe: UniverseObject[],
+  mcount: number,
+  legalStatus: number = 0
+): void {
   const ship = universe[un];
   if (!ship) return;
   const type = ship.type;
-  const flags = ship.flags;
+  let flags = ship.flags;
 
   if (type === ShipType.PLANET || type === ShipType.SUN) return;
   if (flags & FLG_DEAD) return;
@@ -309,7 +464,7 @@ export function tactics(un: number, universe: UniverseObject[], mcount: number):
     if (flags & FLG_ANGRY) {
       let vipers = 0;
       for (const o of universe) if (o.type === ShipType.VIPER && !(o.flags & FLG_DEAD)) vipers++;
-      if (rand255() >= 240 && vipers < 4) {
+      if (rand255() >= STATION_VIPER_SPAWN_THRESHOLD && vipers < STATION_MAX_VIPERS) {
         launch_enemy(un, ShipType.VIPER, FLG_ANGRY | FLG_HAS_ECM, 113, universe);
       }
       return;
@@ -318,64 +473,143 @@ export function tactics(un: number, universe: UniverseObject[], mcount: number):
     return;
   }
 
-  if (flags & FLG_ANGRY) {
-    const nvec = unit_vector(ship.location);
-    let direction = vector_dot_product(nvec, ship.rotmat[2]);
-
-    // direction <= -0.833 means ship's forward vector points toward the player (origin)
-    if (ship.distance < 8192 && direction <= -0.833 && (SHIP_DATA[type]?.laserStrength ?? 0) > 0) {
-      if (direction <= -0.917) {
-        ship.flags |= FLG_FIRING | FLG_HOSTILE;
-      } else {
-        track_object(ship, -direction, { x: -nvec.x, y: -nvec.y, z: -nvec.z });
-      }
-
-      if (Math.abs(ship.location.z) < 768) {
-        let r = rand255() & 0x87;
-        if (r > 127) r = -(r & 127);
-        ship.rotx = r;
-        ship.acceleration = 3;
-        return;
-      }
-
-      ship.acceleration = ship.distance < 8192 ? -1 : 3;
-      return;
-    }
-
-    let attacking = false;
-    let aimVec = { ...nvec };
-    if (
-      Math.abs(ship.location.z) >= 768 ||
-      Math.abs(ship.location.x) >= 512 ||
-      Math.abs(ship.location.y) >= 512
-    ) {
-      if (ship.bravery > (rand255() & 127)) {
-        attacking = true;
-        aimVec = { x: -nvec.x, y: -nvec.y, z: -nvec.z };
-        direction = -direction;
-      }
-    }
-
-    track_object(ship, direction, aimVec);
-
-    if (attacking && ship.distance < 2048) {
-      if (direction >= CNT2) {
-        ship.acceleration = -1;
-        return;
-      }
-    }
-
-    if (direction <= -0.167) ship.acceleration = -1;
-    else if (direction >= CNT2) ship.acceleration = 3;
-    else {
-      if (ship.velocity < 6) ship.acceleration = 3;
-      else if (rand255() >= 200) ship.acceleration = -1;
+  if (type === ShipType.HERMIT) {
+    if (rand255() > 200) {
+      launch_enemy(un, ShipType.SIDEWINDER + (rand255() & 3), FLG_ANGRY | FLG_HAS_ECM, 113, universe);
+      ship.flags |= FLG_INACTIVE;
     }
     return;
   }
 
-  if ((flags & FLG_FLY_TO_PLANET) || (flags & FLG_FLY_TO_STATION)) {
-    auto_pilot_ship(ship, universe);
+  const maxEnergy = SHIP_DATA[type]?.energy ?? 100;
+  if (ship.energy < maxEnergy) {
+    ship.energy++;
+  }
+
+  if (type === ShipType.THARGLET) {
+    const hasMother = universe.some(u => u.type === ShipType.THARGOID && !(u.flags & FLG_DEAD));
+    if (!hasMother) {
+      ship.flags = 0;
+      ship.velocity = Math.floor(ship.velocity / 2);
+      return;
+    }
+  }
+
+  if ((flags & FLG_ANGRY) === 0 && (flags & FLG_FLY_TO_PLANET)) {
+    const planet = universe.find(u => u.type === ShipType.PLANET);
+    if (planet) {
+      const distToPlanet = Math.hypot(
+        planet.location.x - ship.location.x,
+        planet.location.y - ship.location.y,
+        planet.location.z - ship.location.z
+      );
+      if (distToPlanet <= PLANET_LANDING_RADIUS) {
+        // Shuttle/Transporter/Escape Pod completed planetary atmosphere entry & landing
+        ship.flags |= FLG_REMOVE;
+        return;
+      }
+    }
+  }
+
+  if (flags & FLG_SLOW) {
+    if (rand255() > FLG_SLOW_ACTIVE_MAX) return;
+  }
+
+  if (flags & FLG_POLICE) {
+    if (legalStatus >= LEGAL_AGGRO_THRESHOLD) {
+      flags |= FLG_ANGRY;
+      ship.flags = flags;
+    }
+  }
+
+  if ((flags & FLG_ANGRY) === 0) {
+    if ((flags & FLG_FLY_TO_PLANET) || (flags & FLG_FLY_TO_STATION)) {
+      auto_pilot_ship(ship, universe);
+    }
+    return;
+  }
+
+  // Angry / Combat AI
+  const hasStation = universe.some(
+    u => (u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC) && !(u.flags & FLG_DEAD)
+  );
+  if (hasStation && (flags & FLG_BOLD) === 0) {
+    ship.bravery = 0;
+  }
+
+  if (type === ShipType.ANACONDA) {
+    if (rand255() > 200) {
+      launch_enemy(un, rand255() > 100 ? ShipType.WORM : ShipType.SIDEWINDER, FLG_ANGRY | FLG_HAS_ECM, 113, universe);
+      return;
+    }
+  }
+
+  if (rand255() >= 250) {
+    let r = rand255() | 0x68;
+    if (r > 127) r = -(r & 127);
+    ship.rotz = r;
+  }
+
+  if (ship.energy < maxEnergy / 2) {
+    if (ship.energy < maxEnergy / LOW_ENERGY_ESCAPE_DIVISOR && rand255() > 230 && type !== ShipType.THARGOID) {
+      ship.flags &= ~FLG_ANGRY;
+      ship.flags |= FLG_INACTIVE;
+      launch_enemy(un, ShipType.ESCAPE_CAPSULE, 0, 126, universe);
+      return;
+    }
+  }
+
+  const nvec = unit_vector(ship.location);
+  let direction = vector_dot_product(nvec, ship.rotmat[2]);
+
+  // direction <= -0.833 means ship's forward vector points toward the player (origin)
+  if (ship.distance < 8192 && direction <= -0.833 && (SHIP_DATA[type]?.laserStrength ?? 0) > 0) {
+    if (direction <= -0.917) {
+      ship.flags |= FLG_FIRING | FLG_HOSTILE;
+    } else {
+      track_object(ship, -direction, { x: -nvec.x, y: -nvec.y, z: -nvec.z });
+    }
+
+    if (Math.abs(ship.location.z) < 768) {
+      let r = rand255() & 0x87;
+      if (r > 127) r = -(r & 127);
+      ship.rotx = r;
+      ship.acceleration = 3;
+      return;
+    }
+
+    ship.acceleration = ship.distance < 8192 ? -1 : 3;
+    return;
+  }
+
+  let attacking = false;
+  let aimVec = { ...nvec };
+  if (
+    Math.abs(ship.location.z) >= 768 ||
+    Math.abs(ship.location.x) >= 512 ||
+    Math.abs(ship.location.y) >= 512
+  ) {
+    if (ship.bravery > (rand255() & 127)) {
+      attacking = true;
+      aimVec = { x: -nvec.x, y: -nvec.y, z: -nvec.z };
+      direction = -direction;
+    }
+  }
+
+  track_object(ship, direction, aimVec);
+
+  if (attacking && ship.distance < 2048) {
+    if (direction >= CNT2) {
+      ship.acceleration = -1;
+      return;
+    }
+  }
+
+  if (direction <= -0.167) ship.acceleration = -1;
+  else if (direction >= CNT2) ship.acceleration = 3;
+  else {
+    if (ship.velocity < 6) ship.acceleration = 3;
+    else if (rand255() >= 200) ship.acceleration = -1;
   }
 }
 

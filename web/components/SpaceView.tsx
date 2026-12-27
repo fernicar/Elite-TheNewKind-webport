@@ -82,12 +82,32 @@ export const SpaceView = () => {
 
   const antiAliasEnabled = settings.antiAlias === 1;
 
+  const focusGameSurface = () => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.focus();
+      }
+    } catch {
+      // Ignore cross-context focus restrictions
+    }
+    const canvas = canvasRef.current;
+    if (canvas && document.activeElement !== canvas) {
+      try {
+        canvas.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus errors
+      }
+    }
+  };
+
   // Pointer Lock lifecycle listeners
   useEffect(() => {
     const onPointerLockChange = () => {
       const locked = document.pointerLockElement === canvasRef.current;
       setPointerLocked(locked);
-      if (!locked) {
+      if (locked) {
+        focusGameSurface();
+      } else {
         heldControls.current.delete('fireLaser');
       }
     };
@@ -254,8 +274,11 @@ export const SpaceView = () => {
 
   // Pointer handlers on the 3D viewport (mouse pointer-lock + touch/pen drag-look)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    focusGameSurface();
     if (!isFlightScreen) return;
-    e.preventDefault();
+    if (e.pointerType !== 'mouse') {
+      e.preventDefault();
+    }
 
     const canvas = canvasRef.current;
 
@@ -371,10 +394,16 @@ export const SpaceView = () => {
     '';
 
   return (
-    <div ref={containerRef} className="w-full h-full relative bg-black overflow-hidden select-none">
+    <div
+      ref={containerRef}
+      onPointerDown={() => focusGameSurface()}
+      className="w-full h-full relative bg-black overflow-hidden select-none"
+    >
       <canvas
         key={antiAliasEnabled ? 'gl-aa' : 'gl-px'}
         ref={canvasRef}
+        tabIndex={-1}
+        onMouseDown={() => focusGameSurface()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -383,7 +412,7 @@ export const SpaceView = () => {
         onWheel={handleWheel}
         onContextMenu={(e) => { if (isFlightScreen) e.preventDefault(); }}
         style={{ touchAction: 'none' }}
-        className={`w-full h-full block touch-none ${antiAliasEnabled ? '' : 'pixelated'} ${isFlightScreen ? 'cursor-crosshair' : ''}`}
+        className={`w-full h-full block touch-none focus:outline-none ${antiAliasEnabled ? '' : 'pixelated'} ${isFlightScreen ? 'cursor-crosshair' : ''}`}
       />
 
       {webglError && (

@@ -4,6 +4,14 @@ import { SHIP_DATA } from '../data/shipData';
 
 // Exact Coriolis / Dodec spin rate in Elite (1/19 rad per tick => roll = 256/19 ≈ 13.474)
 export const STATION_MATCH_ROLL = 256 / 19;
+export const PLANET_MASS_LOCK_DIST = 75001;
+export const LOCAL_BUBBLE_RADIUS = 57344;
+export const DRIVE_JUMP_MAX_STEP = 1024;
+export const DOCKING_SLOT_DOT_MAX = -0.82;
+export const DOCKING_AHEAD_DOT_MIN = 0.88;
+export const DOCKING_ROLL_ALIGN_MIN = 0.72;
+export const FORGIVING_LANDING_MAX_SPEED = 16;
+export const FORGIVING_LANDING_SLOT_DOT_MAX = -0.5;
 
 export function create_universe_object(
   type: ShipType,
@@ -231,16 +239,16 @@ export function is_docking_aligned(station: UniverseObject, autoPilot: boolean):
   if (station.flags & 8) return false; // FLG_ANGRY
   if (autoPilot) return true;
 
-  // Station's docking slot faces along station.rotmat[2]; must face us (z < -0.82)
-  if (station.rotmat[2].z > -0.82) return false;
+  // Station's docking slot faces along station.rotmat[2]; must face us (z <= -0.82)
+  if (station.rotmat[2].z > DOCKING_SLOT_DOT_MAX) return false;
 
   // Station must be nearly straight ahead of us
   const vec = unit_vector(station.location);
-  if (vec.z < 0.88) return false;
+  if (vec.z < DOCKING_AHEAD_DOT_MIN) return false;
 
   // Slot roll alignment (horizontal slot matches our wings)
   const ux = Math.abs(station.rotmat[1].x);
-  if (ux < 0.72) return false;
+  if (ux < DOCKING_ROLL_ALIGN_MIN) return false;
 
   return true;
 }
@@ -297,3 +305,93 @@ export function spawn_hyperspace_universe(planetSeed: any): UniverseObject[] {
 
   return universe;
 }
+
+export interface JumpWarpStatus {
+  allowed: boolean;
+  reason: string | null;
+  jumpDistance: number;
+}
+
+/**
+ * Evaluates in-system Drive Jump (J) eligibility and step distance per original space.c jump_warp():
+ * - Blocked in witchspace or while autopilot is active
+ * - Mass-locked by any active ship/station/missile in the local bubble (<= 57344) other than
+ *   asteroid, cargo, alloy, rock, boulder, or escape capsule
+ * - Mass-locked when Planet or Sun distance < 75001
+ * - Jump step is min(1024, min(planet.distance, sun.distance) - 75000)
+ */
+export function evaluate_jump_warp(
+  universe: UniverseObject[],
+  autoPilot: boolean,
+  witchspace: boolean = false
+): JumpWarpStatus {
+  if (autoPilot) {
+    return { allowed: false, reason: 'AUTOPILOT ACTIVE', jumpDistance: 0 };
+  }
+  if (witchspace) {
+    return { allowed: false, reason: 'MASS LOCKED: WITCHSPACE', jumpDistance: 0 };
+  }
+
+  let nearestMajorBody = Infinity;
+
+  for (const obj of universe) {
+    if (obj.type === ShipType.PLANET || obj.type === ShipType.SUN) {
+      if (obj.distance < PLANET_MASS_LOCK_DIST) {
+        return {
+          allowed: false,
+          reason: obj.type === ShipType.PLANET ? 'MASS LOCKED: PLANET' : 'MASS LOCKED: SUN',
+          jumpDistance: 0,
+        };
+      }
+      if (obj.distance < nearestMajorBody) {
+        nearestMajorBody = obj.distance;
+      }
+      continue;
+    }
+
+    if (
+      obj.type > 0 &&
+      !(obj.flags & FLG_DEAD) &&
+      obj.type !== ShipType.ASTEROID &&
+      obj.type !== ShipType.CARGO &&
+      obj.type !== ShipType.ALLOY &&
+      obj.type !== ShipType.ROCK &&
+      obj.type !== ShipType.BOULDER &&
+      obj.type !== ShipType.ESCAPE_CAPSULE &&
+      obj.distance <= LOCAL_BUBBLE_RADIUS
+    ) {
+      const label = obj.type === ShipType.CORIOLIS || obj.type === ShipType.DODEC ? 'STATION' : 'SHIP';
+      return { allowed: false, reason: `MASS LOCKED: ${label}`, jumpDistance: 0 };
+    }
+  }
+
+  if (!Number.isFinite(nearestMajorBody)) {
+    return { allowed: false, reason: 'MASS LOCKED', jumpDistance: 0 };
+  }
+
+  const jumpDistance = Math.min(DRIVE_JUMP_MAX_STEP, nearestMajorBody - (PLANET_MASS_LOCK_DIST - 1));
+  if (jumpDistance <= 0) {
+    return { allowed: false, reason: 'MASS LOCKED', jumpDistance: 0 };
+  }
+
+  return { allowed: true, reason: null, jumpDistance };
+}
+
+export function jump_warp(
+  universe: UniverseObject[],
+  autoPilot: boolean,
+  witchspace: boolean = false
+): JumpWarpStatus {
+  const status = evaluate_jump_warp(universe, autoPilot, witchspace);
+  if (!status.allowed) return status;
+
+  for (const obj of universe) {
+    if ((obj.type as number) !== 0) {
+      obj.location.z -= status.jumpDistance;
+      obj.distance = Math.hypot(obj.location.x, obj.location.y, obj.location.z);
+    }
+  }
+
+  return status;
+}
+

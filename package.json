@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "parity": "node scripts/parity-audit.mjs",
+    "test:parity": "node --test scripts/parity-rules.test.mjs"
   },
   "dependencies": {
     "react": "^19.2.4",

@@ -598,7 +598,18 @@ const Scaler = ({ children }: { children: (isLandscape: boolean) => React.ReactN
   const logicalH = isLandscape ? 375 : 667;
 
   return (
-    <div className="w-screen h-screen bg-black flex items-center justify-center overflow-hidden">
+    <div
+      className="w-screen h-screen bg-black flex items-center justify-center overflow-hidden"
+      onPointerDownCapture={() => {
+        if (!document.hasFocus()) {
+          try {
+            window.focus();
+          } catch {
+            // ignore cross-context focus restrictions
+          }
+        }
+      }}
+    >
       <div 
         style={{ 
           width: `${logicalW}px`, 
@@ -1017,6 +1028,16 @@ const FunctionButton = ({
   const palette = KEYCAP_PALETTES[color];
   const isHold = Boolean(holdAction && onHoldStart && onHoldEnd && !disabled);
 
+  useEffect(() => {
+    if (disabled && pressed) {
+      pointerIdRef.current = null;
+      setPressed(false);
+      if (holdAction && onHoldEnd) {
+        onHoldEnd(holdAction);
+      }
+    }
+  }, [disabled, pressed, holdAction, onHoldEnd]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     if (!isHold || !holdAction || !onHoldStart) return;
@@ -1032,7 +1053,6 @@ const FunctionButton = ({
   };
 
   const handlePointerRelease = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!isHold || !holdAction || !onHoldEnd) return;
     if (pointerIdRef.current !== e.pointerId) return;
     pointerIdRef.current = null;
     try {
@@ -1043,7 +1063,9 @@ const FunctionButton = ({
       // ignore
     }
     setPressed(false);
-    onHoldEnd(holdAction);
+    if (holdAction && onHoldEnd) {
+      onHoldEnd(holdAction);
+    }
   };
 
   const classicStyle = !useSvgKeys ? getClassicKeyStyle(color, isActive) : undefined;
@@ -1063,9 +1085,9 @@ const FunctionButton = ({
       `}
       onMouseDown={(e) => { e.preventDefault(); }}
       onPointerDown={isHold ? handlePointerDown : undefined}
-      onPointerUp={isHold ? handlePointerRelease : undefined}
-      onPointerCancel={isHold ? handlePointerRelease : undefined}
-      onLostPointerCapture={isHold ? handlePointerRelease : undefined}
+      onPointerUp={handlePointerRelease}
+      onPointerCancel={handlePointerRelease}
+      onLostPointerCapture={handlePointerRelease}
       onClick={!isHold && !disabled ? onClick : undefined}
     >
       {useSvgKeys && <KeycapSvg color={color} active={isActive} />}
@@ -1339,7 +1361,7 @@ const CONTINUOUS_ACTIONS: ControlAction[] = [
 
 const GameInterface = () => {
   const { 
-      setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition,
+      setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump,
       flightMode, flightStateRef, targetIndex, missileArmed, dockingPermission, invincible,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
       loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
@@ -1348,8 +1370,8 @@ const GameInterface = () => {
       cheatInstantDock, cheatClearHostiles, cheatGalacticJump, cheatSetEliteRank,
       toggleAutoPilot, autoPilot, toggleFlightMode, requestDockingPermission, stepIntroShip,
       setSpeed, increaseSpeed, decreaseSpeed, fireLaser, activateEnergyBomb, launchEscapePod,
-      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activeBindings, heldControls,
-      settings
+      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop,
+      activeBindings, heldControls, settings
   } = useGame();
 
   const isDocked = view === View.DOCKED;
@@ -1394,8 +1416,12 @@ const GameInterface = () => {
                 }
             }
 
-            // Continuous trigger (supports holding J for smooth in-system jump)
-            if (e.key.toLowerCase() === 'j') jumpWarp();
+            // Continuous Drive Jump (supports holding bound Drive Jump key when unlocked)
+            if (matchesBinding(e, activeBindings.jumpWarp) && !e.repeat) {
+                if (jumpWarp()) {
+                    heldControls.current.add('jumpWarp');
+                }
+            }
 
             // Immediate triggers (ignore OS key repeat)
             if (!e.repeat) {
@@ -1416,6 +1442,8 @@ const GameInterface = () => {
                 }
                 if (matchesBinding(e, activeBindings.missileUnarm)) unarmMissile();
                 if (matchesBinding(e, activeBindings.ecm)) activateECM();
+                if (matchesBinding(e, activeBindings.fuelScoop)) activateFuelScoop();
+                if (matchesBinding(e, activeBindings.trackTarget)) cycleNonHostileTarget();
                 if (matchesBinding(e, activeBindings.energyBomb)) {
                     e.preventDefault();
                     activateEnergyBomb();
@@ -1479,6 +1507,9 @@ const GameInterface = () => {
                 heldControls.current.delete(action);
             }
         }
+        if (matchesBinding(e, activeBindings.jumpWarp)) {
+            heldControls.current.delete('jumpWarp');
+        }
     };
 
     const handleBlur = () => {
@@ -1493,11 +1524,18 @@ const GameInterface = () => {
         window.removeEventListener('keyup', handleKeyUp);
         window.removeEventListener('blur', handleBlur);
     };
-  }, [isDocked, currentScreen, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, unarmMissile, activateECM, activeBindings, heldControls]);
+  }, [isDocked, currentScreen, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, activeBindings, heldControls]);
 
   const heldPanelActionsRef = React.useRef<Set<ControlAction>>(new Set());
 
   const handlePanelHoldStart = React.useCallback((action: ControlAction) => {
+    if (action === 'jumpWarp') {
+      if (jumpWarp()) {
+        heldPanelActionsRef.current.add(action);
+        heldControls.current.add(action);
+      }
+      return;
+    }
     heldPanelActionsRef.current.add(action);
     heldControls.current.add(action);
     if (action === 'fireLaser') {
@@ -1507,7 +1545,7 @@ const GameInterface = () => {
     } else if (action === 'throttleDown') {
       decreaseSpeed();
     }
-  }, [heldControls, fireLaser, increaseSpeed, decreaseSpeed]);
+  }, [heldControls, fireLaser, increaseSpeed, decreaseSpeed, jumpWarp]);
 
   const handlePanelHoldEnd = React.useCallback((action: ControlAction) => {
     heldPanelActionsRef.current.delete(action);
@@ -1533,10 +1571,6 @@ const GameInterface = () => {
 
   const hasTarget = targetIndex !== null;
   const getCurrentSpeed = React.useCallback(() => flightStateRef.current.speed, [flightStateRef]);
-
-  const blankBlueButton = (key: string) => (
-    <FunctionButton key={key} label="" color="blueDim" disabled />
-  );
 
   // Build the 10 persistent blue slots (5 left/top + 5 right/bottom)
   const renderBlueHold = (
@@ -1571,9 +1605,9 @@ const GameInterface = () => {
   );
 
   const hyperspaceDist = calc_distance(dockedPlanet, hyperspacePlanet);
-  const canHyperspace = !autoPilot && hyperspaceDist > 0 && commander.fuel >= hyperspaceDist;
+  const canHyperspace = hyperspaceDist > 0 && commander.fuel >= hyperspaceDist;
   const hasGalDrive = commander.equipment.includes(Equipment.GAL_DRIVE);
-  const canGalacticJump = !autoPilot && hyperspaceDist === 0 && hasGalDrive;
+  const canGalacticJump = !autoPilot && hyperspaceDist === 0 && hasGalDrive && condition === Condition.GREEN;
   const openGitHub = () => {
     window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
   };
@@ -1589,42 +1623,37 @@ const GameInterface = () => {
         />
       );
     }
-    if (condition === Condition.GREEN) {
-      if (canHyperspace) {
-        return (
-          <FunctionButton
-            key={key}
-            label="HYPR"
-            color="cyan"
-            onClick={hyperspace}
-          />
-        );
-      }
-      if (canGalacticJump) {
-        return (
-          <FunctionButton
-            key={key}
-            label="GAL"
-            color="amber"
-            onClick={galacticHyperspace}
-          />
-        );
-      }
+    if (hyperspaceDist > 0) {
       return (
         <FunctionButton
           key={key}
           label="HYPR"
-          color="blueDim"
-          disabled
+          color={canHyperspace ? 'cyan' : 'blue'}
+          onClick={hyperspace}
+          ariaLabel={canHyperspace ? 'Hyperspace Jump' : 'Hyperspace (Check Fuel / Press for Status)'}
         />
       );
+    }
+    if (canGalacticJump) {
+      return (
+        <FunctionButton
+          key={key}
+          label="GAL"
+          color="amber"
+          onClick={galacticHyperspace}
+        />
+      );
+    }
+    if (canDriveJump) {
+      return renderBlueHold(key, 'DJMP', 'jumpWarp', 'cyan', undefined, 'Drive Jump (J)');
     }
     return (
       <FunctionButton
         key={key}
-        label="UNM"
-        color="blueDim"
-        disabled
+        label="DJMP"
+        color="blue"
+        onClick={() => { jumpWarp(); }}
+        ariaLabel="Drive Jump (Locked — Press for Reason)"
       />
     );
   };
@@ -1686,6 +1715,9 @@ const GameInterface = () => {
 
   const isLandingMode = !isDocked && flightMode === 'LANDING';
 
+  const hasFuelScoops = commander.equipment.includes(Equipment.FUEL_SCOOPS);
+  const hasECM = commander.equipment.includes(Equipment.ECM);
+
   // Landscape Left outer column (5 persistent blue slots)
   const leftBlueButtons = isDocked
     ? [
@@ -1698,7 +1730,7 @@ const GameInterface = () => {
     : [
         renderBlueHold('lb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left'),
         renderBlueHold('lb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left'),
-        isLandingMode ? blankBlueButton('lb-unm-off') : renderUnmOrHyprButton('lb-unm'),
+        renderUnmOrHyprButton('lb-unm'),
         renderSpdButton('lb-spdp', 'SPD+', 2, increaseSpeed),
         renderSpdButton('lb-spdm', 'SPD-', -2, decreaseSpeed),
       ];
@@ -1715,8 +1747,12 @@ const GameInterface = () => {
     : [
         renderBlueHold('rb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right'),
         renderBlueHold('rb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right'),
-        isLandingMode ? blankBlueButton('rb-ecm-off') : renderBlueTap('rb-ecm', 'ECM', activateECM),
-        isLandingMode ? blankBlueButton('rb-lck-off') : renderLockButton('rb-lck'),
+        isLandingMode
+          ? renderBlueTap('rb-scop', 'SCOP', activateFuelScoop, hasFuelScoops ? 'cyan' : 'blue', undefined, 'Fuel Scoop')
+          : renderBlueTap('rb-ecm', 'ECM', activateECM, hasECM ? 'cyan' : 'blue', undefined, 'E.C.M.'),
+        isLandingMode
+          ? renderBlueTap('rb-trk', 'TRK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Cargo / Station')
+          : renderLockButton('rb-lck'),
         renderFireOrDockButton('rb-fire'),
       ];
 
@@ -1778,13 +1814,17 @@ const GameInterface = () => {
                   {renderBlueHold('pb-rlt', 'RLT', 'rollLeft', 'blue', <IconRollLeft />, 'Roll Left')}
                   {renderBlueHold('pb-rrt', 'RRT', 'rollRight', 'blue', <IconRollRight />, 'Roll Right')}
                   {renderSpdButton('pb-spdp', 'SPD+', 2, increaseSpeed)}
-                  {isLandingMode ? blankBlueButton('pb-unm-off') : renderUnmOrHyprButton('pb-unm')}
-                  {isLandingMode ? blankBlueButton('pb-ecm-off') : renderBlueTap('pb-ecm', 'ECM', activateECM)}
+                  {renderUnmOrHyprButton('pb-unm')}
+                  {isLandingMode
+                    ? renderBlueTap('pb-scop', 'SCOP', activateFuelScoop, hasFuelScoops ? 'cyan' : 'blue', undefined, 'Fuel Scoop')
+                    : renderBlueTap('pb-ecm', 'ECM', activateECM, hasECM ? 'cyan' : 'blue', undefined, 'E.C.M.')}
 
                   {renderBlueHold('pb-slt', 'SLT', 'strafeLeft', 'blue', <IconStrafeLeft />, 'Strafe Left')}
                   {renderBlueHold('pb-srt', 'SRT', 'strafeRight', 'blue', <IconStrafeRight />, 'Strafe Right')}
                   {renderSpdButton('pb-spdm', 'SPD-', -2, decreaseSpeed)}
-                  {isLandingMode ? blankBlueButton('pb-lck-off') : renderLockButton('pb-lck')}
+                  {isLandingMode
+                    ? renderBlueTap('pb-trk', 'TRK', cycleNonHostileTarget, hasTarget ? 'cyan' : 'blue', undefined, 'Track Cargo / Station')
+                    : renderLockButton('pb-lck')}
                   {renderFireOrDockButton('pb-fire')}
               </>
           )}

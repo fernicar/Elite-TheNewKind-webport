@@ -14,6 +14,12 @@ import {
   normalizeKeyEvent,
 } from '../utils/controls';
 import { FONT_STYLE_LABELS, SCANLINE_LABELS } from '../utils/storage';
+import {
+  getInferredRuleBook,
+  getLiveConstantsGroups,
+  getLiveKeyBindingDocs,
+  SYSTEM_FUNCTION_KEYS,
+} from '../utils/ruleBook';
 
 // --- Commander Status Screen ---
 export const CommanderStatusView = () => {
@@ -695,6 +701,7 @@ export const RemapKeysView = () => {
   const { controls, activeBindings, setControlProfile, setControlBinding, resetControlProfile } = useGame();
   const [selectedRow, setSelectedRow] = useState(0);
   const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
+  const rowRefs = React.useRef<(HTMLDivElement | null)[]>([]);
 
   const activeIndex = PROFILE_ORDER.indexOf(controls.activeProfile);
 
@@ -703,6 +710,13 @@ export const RemapKeysView = () => {
     setListeningAction(null);
     setControlProfile(PROFILE_ORDER[nextIdx]);
   };
+
+  React.useEffect(() => {
+    const el = rowRefs.current[selectedRow];
+    if (el) {
+      el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    }
+  }, [selectedRow]);
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -754,7 +768,7 @@ export const RemapKeysView = () => {
   return (
     <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
       <h2 className="text-center text-yellow-400 border-b border-green-700 w-full shrink-0">
-        REMAP KEYS
+        REMAP KEYS ({selectedRow + 1}/{CONTROL_ACTION_LIST.length})
       </h2>
 
       {/* Profile Selector Bar */}
@@ -789,13 +803,14 @@ export const RemapKeysView = () => {
       </div>
 
       {/* Bindings List */}
-      <div className="flex-1 min-h-0 w-full overflow-y-auto px-3 py-[2px] text-[20px] leading-[22px]">
+      <div className="flex-1 min-h-0 w-full overflow-y-auto px-3 py-[2px] text-[18px] leading-[20px]">
         {CONTROL_ACTION_LIST.map(({ action, label }, idx) => {
           const isListening = listeningAction === action;
           const isSelected = selectedRow === idx;
           return (
             <div
               key={action}
+              ref={(el) => { rowRefs.current[idx] = el; }}
               className={`flex justify-between items-center cursor-pointer px-1 ${
                 isListening
                   ? 'bg-yellow-900 text-yellow-200'
@@ -809,7 +824,7 @@ export const RemapKeysView = () => {
               }}
             >
               <span>{label}:</span>
-              <span className={isListening ? 'animate-pulse font-bold text-yellow-300' : 'text-white'}>
+              <span className={isListening ? 'animate-pulse font-bold text-yellow-300' : 'text-white font-bold'}>
                 {isListening ? 'PRESS KEY...' : formatBinding(activeBindings[action])}
               </span>
             </div>
@@ -829,7 +844,7 @@ export const RemapKeysView = () => {
             <button type="button" onClick={() => setListeningAction(null)} className="px-1 border border-red-600 text-red-400 hover:bg-red-900">ESC</button>
           </div>
         ) : (
-          <span className="text-green-500">CLICK ROW TO REMAP • &lt;/&gt; PROFILE</span>
+          <span className="text-green-500">UP/DOWN SCROLL • CLICK ROW TO REMAP</span>
         )}
       </div>
     </div>
@@ -920,8 +935,9 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
         ),
       },
       { code: 'SPD+/SPD-', name: 'THROTTLE GESTURE', badgeColor: 'text-blue-400', desc: 'Tap for +2 or -2 speed. Hold and drag up or down to scrub smoothly to any speed (0-40).' },
-      { code: 'LCK/MIS', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'Tap to lock a hostile and arm a missile (tap again to fire). Slide up and hold to cycle non-hostiles every 1s without arming.' },
-      { code: 'UNM/HYPR/GAL', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Clears a target lock or disarms a missile. When unlocked in GREEN condition, switches to HYPR for a reachable selected planet, or amber GAL when no other planet is selected and a Galactic Hyperdrive is fitted.' },
+      { code: 'LCK/TRK', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'In Battle mode tap LCK to lock a hostile & arm a missile (slide up to cycle non-hostiles). In Landing mode tap TRK to cycle floating canisters, alloys, rocks, pods, and stations.' },
+      { code: 'UNM/HYPR/DJMP', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Available in both Battle and Landing modes. Clears targets, triggers HYPR when a planet is selected, GAL for galactic jump, or DJMP (Drive Jump, J). Pressing any locked button explains the exact blocker.' },
+      { code: 'SCOP', name: 'FUEL SCOOP', badgeColor: 'text-cyan-400', desc: 'In Landing mode, scoop locked canisters/alloys or skim solar fuel near a star. Pressing SCOP checks Fuel Scoops device, target/star proximity, cargo hold space, and alignment in order.' },
       { code: 'FIRE/PERM', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'Fires lasers in Battle mode. In Landing mode requests docking permission (PERM/OK), or toggles Auto-Dock (DOCK/STOP) when equipped.' },
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },
       { code: 'KEYS', name: 'CLASSIC / SVG', badgeColor: 'text-green-400', desc: 'SVG Dashboard renders sculpted vector keyboard caps. Classic mode uses chunky pixelated beveled keys.' },
@@ -929,18 +945,49 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline Tech Mono (Share Tech Mono) and System monospace across UI and dashboard labels.' },
       { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
       { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
-      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, GitHub source, and QUIT. In LAND mode battle-only slots stay hidden.' },
+      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, GitHub source, and QUIT.' },
       { code: 'SHARE/IMP', name: '.JSON BACKUP', badgeColor: 'text-cyan-400', desc: 'Menu rows 1-2 share/export or import .json bundles containing your commander save, settings, and control bindings.' },
     ],
   },
 ];
 
+type DocsTabId = 'HUD' | 'KEYS' | 'RULES' | 'PARITY';
+const DOCS_TABS: DocsTabId[] = ['HUD', 'KEYS', 'RULES', 'PARITY'];
+
 export const DashboardDocsView = () => {
+  const { controls, activeBindings } = useGame();
+  const [activeTab, setActiveTab] = useState<DocsTabId>('RULES');
   const scrollRef = React.useRef<HTMLDivElement>(null);
+
+  const ruleBook = React.useMemo(() => getInferredRuleBook(), []);
+  const liveConstants = React.useMemo(() => getLiveConstantsGroups(), []);
+  const liveBindings = React.useMemo(() => getLiveKeyBindingDocs(activeBindings), [activeBindings]);
+
+  React.useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const el = scrollRef.current;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveTab(prev => {
+          const i = DOCS_TABS.indexOf(prev);
+          return DOCS_TABS[(i - 1 + DOCS_TABS.length) % DOCS_TABS.length];
+        });
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveTab(prev => {
+          const i = DOCS_TABS.indexOf(prev);
+          return DOCS_TABS[(i + 1) % DOCS_TABS.length];
+        });
+        return;
+      }
       if (!el) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -962,35 +1009,202 @@ export const DashboardDocsView = () => {
 
   return (
     <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col text-[24px] leading-none">
-      <h2 className="text-center text-yellow-400 border-b border-green-700 shrink-0">
-        DASHBOARD GUIDE
-      </h2>
+      <div className="shrink-0 border-b border-green-700 bg-black flex flex-col">
+        <h2 className="text-center text-yellow-400 text-[22px] leading-none py-[2px]">
+          RULE BOOK &amp; MANUAL
+        </h2>
+        <div className="grid grid-cols-4 gap-[1px] bg-green-900/40 text-[18px] leading-none">
+          {DOCS_TABS.map(tab => {
+            const isSel = activeTab === tab;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                className={`py-[3px] font-bold text-center cursor-pointer ${
+                  isSel
+                    ? 'bg-green-800 text-white'
+                    : 'bg-black text-green-400 hover:bg-green-950 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto">
-        {DASHBOARD_DOC_SECTIONS.map((section, sIdx) => (
-          <div key={section.title} className={sIdx > 0 ? 'border-t border-green-800' : ''}>
-            <div className="text-yellow-400 text-[22px] leading-none border-b border-green-900 bg-zinc-950">
-              {section.title}
-            </div>
-            {section.items.map((item) => (
-              <div key={item.code} className="border-b border-green-950">
-                <div className="flex items-center gap-1 text-[22px] leading-none">
-                  <span className={`${item.badgeColor} font-bold shrink-0 inline-flex items-center gap-0.5`}>
-                    [{item.icon ?? item.code}]
-                  </span>
-                  <span className="text-green-400 font-bold">{item.name}</span>
+        {activeTab === 'HUD' &&
+          DASHBOARD_DOC_SECTIONS.map((section, sIdx) => (
+            <div key={section.title} className={sIdx > 0 ? 'border-t border-green-800' : ''}>
+              <div className="text-yellow-400 text-[22px] leading-none border-b border-green-900 bg-zinc-950 px-1">
+                {section.title}
+              </div>
+              {section.items.map((item) => (
+                <div key={item.code} className="border-b border-green-950 px-1 py-[2px]">
+                  <div className="flex items-center gap-1 text-[20px] leading-none">
+                    <span className={`${item.badgeColor} font-bold shrink-0 inline-flex items-center gap-0.5`}>
+                      [{item.icon ?? item.code}]
+                    </span>
+                    <span className="text-green-400 font-bold">{item.name}</span>
+                  </div>
+                  <div className="normal-case text-white text-[18px] leading-[20px]">
+                    {item.desc}
+                  </div>
                 </div>
-                <div className="normal-case text-white text-[20px] leading-none">
-                  {item.desc}
+              ))}
+            </div>
+          ))}
+
+        {activeTab === 'KEYS' && (
+          <div>
+            <div className="text-yellow-400 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px]">
+              ACTIVE PROFILE: {PROFILE_LABELS[controls.activeProfile]} (LIVE)
+            </div>
+            <div className="px-2 py-[2px] border-b border-green-900">
+              {liveBindings.map((b) => (
+                <div key={b.action} className="flex justify-between items-center text-[18px] leading-[20px] border-b border-green-950/60">
+                  <span className="text-green-400">{b.label}</span>
+                  <span className="text-cyan-300 font-bold">{b.keyText}</span>
+                </div>
+              ))}
+            </div>
+            <div className="text-yellow-400 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px]">
+              SYSTEM KEYS (F1-F11)
+            </div>
+            <div className="px-2 py-[2px]">
+              {SYSTEM_FUNCTION_KEYS.map((sk) => (
+                <div key={sk.keyLabel} className="flex justify-between items-center text-[18px] leading-[20px] border-b border-green-950/60 gap-1">
+                  <span className="text-yellow-300 font-bold shrink-0">{sk.keyLabel}</span>
+                  <span className="text-white normal-case text-right truncate">
+                    {sk.docked === sk.flight
+                      ? sk.flight
+                      : `Dock: ${sk.docked} | Space: ${sk.flight}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'RULES' && (
+          <div>
+            {liveConstants.map((grp) => (
+              <div key={grp.title} className="border-b border-green-800">
+                <div className="text-yellow-400 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px]">
+                  {grp.title}
+                </div>
+                <div className="px-2 py-[2px]">
+                  {grp.rows.map((row) => (
+                    <div key={row.label} className="flex justify-between items-baseline text-[18px] leading-[20px] border-b border-green-950/60 gap-2">
+                      <span className="text-green-400 normal-case">{row.label}</span>
+                      <span className="text-cyan-300 font-bold shrink-0">{row.value}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))}
+
+            {ruleBook.areas
+              .filter(a => a.rules.length > 0)
+              .map((areaBucket) => (
+                <div key={areaBucket.area} className="border-b border-green-800">
+                  <div className="text-yellow-400 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px] flex justify-between">
+                    <span>{areaBucket.area}</span>
+                    <span className="text-cyan-300 text-[16px]">
+                      {areaBucket.matched}/{areaBucket.total}
+                    </span>
+                  </div>
+                  {areaBucket.rules.map((rule) => (
+                    <div key={rule.key} className="border-b border-green-950 px-1 py-[3px]">
+                      <div className="flex items-center justify-between gap-1 text-[19px] leading-none">
+                        <span className="text-green-300 font-bold">{rule.title}</span>
+                        <span
+                          className={`text-[15px] px-1 shrink-0 ${
+                            rule.status === 'matched'
+                              ? 'text-cyan-300 border border-cyan-700'
+                              : 'text-amber-300 border border-amber-700'
+                          }`}
+                        >
+                          {rule.status === 'matched' ? 'MATCHED' : 'PARTIAL'}
+                        </span>
+                      </div>
+                      <div className="normal-case text-white text-[18px] leading-[20px]">
+                        {rule.summary}
+                      </div>
+                      {rule.formula && (
+                        <div className="text-cyan-400 text-[16px] leading-none mt-[1px]">
+                          RULE: {rule.formula}
+                        </div>
+                      )}
+                      {rule.divergence && (
+                        <div className="normal-case text-amber-300 text-[16px] leading-[18px]">
+                          Note: {rule.divergence}
+                        </div>
+                      )}
+                      <div className="text-green-700 text-[15px] leading-none">
+                        REF: {rule.key}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
           </div>
-        ))}
+        )}
+
+        {activeTab === 'PARITY' && (
+          <div>
+            <div className="text-yellow-400 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px]">
+              PARITY COVERAGE: {ruleBook.weightedPct}% ({ruleBook.inferredCount} RULES INFERRED)
+            </div>
+            <div className="px-2 py-[2px] border-b border-green-800 text-[18px] leading-[20px]">
+              <div className="text-white">
+                Matched: <span className="text-cyan-300 font-bold">{ruleBook.matched}</span> | Partial:{' '}
+                <span className="text-amber-300 font-bold">{ruleBook.partial}</span> | Missing:{' '}
+                <span className="text-red-400 font-bold">{ruleBook.missing}</span>
+              </div>
+              {ruleBook.areas.map(a => (
+                <div key={a.area} className="flex justify-between border-b border-green-950/60">
+                  <span className="text-green-400 truncate">{a.area}</span>
+                  <span className="text-white shrink-0">
+                    <span className="text-cyan-300">{a.matched}M</span>{' '}
+                    <span className="text-amber-300">{a.partial}P</span>{' '}
+                    <span className="text-red-400">{a.missing}X</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="text-amber-300 text-[20px] leading-none border-b border-green-900 bg-zinc-950 px-1 py-[2px]">
+              TODO: RULES TO MATCH / INFER
+            </div>
+            {ruleBook.areas.flatMap(a => a.pendingTodo).map(item => (
+              <div key={item.key} className="border-b border-green-950 px-1 py-[2px]">
+                <div className="flex items-center justify-between gap-1 text-[18px] leading-none">
+                  <span className="text-white font-bold">{item.key}</span>
+                  <span className={item.status === 'missing' ? 'text-red-400' : 'text-amber-300'}>
+                    {item.status.toUpperCase()}
+                  </span>
+                </div>
+                {item.notes && (
+                  <div className="normal-case text-gray-200 text-[17px] leading-[19px]">
+                    {item.notes}
+                  </div>
+                )}
+                {item.newkindIncomplete && (
+                  <div className="normal-case text-cyan-300 text-[16px] leading-[18px]">
+                    Original C TODO: {item.newkindIncomplete}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="border-t border-green-700 text-center text-yellow-400 text-[20px] leading-none shrink-0">
-        SCROLL OR UP/DOWN
+      <div className="border-t border-green-700 text-center text-yellow-400 text-[18px] leading-none shrink-0 py-[1px]">
+        LEFT/RIGHT TAB • UP/DOWN SCROLL
       </div>
     </div>
   );

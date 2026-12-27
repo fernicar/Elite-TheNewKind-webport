@@ -17,9 +17,12 @@ export type ControlAction =
   | 'missileLaunch'
   | 'missileUnarm'
   | 'ecm'
+  | 'fuelScoop'
+  | 'trackTarget'
   | 'energyBomb'
   | 'escapePod'
   | 'dockingComputer'
+  | 'jumpWarp'
   | 'hyperspace';
 
 export type ControlBindings = Record<ControlAction, string>;
@@ -54,9 +57,12 @@ export const CONTROL_ACTION_LIST: { action: ControlAction; label: string }[] = [
   { action: 'missileLaunch', label: 'FIRE MISSILE' },
   { action: 'missileUnarm', label: 'DISARM MISL' },
   { action: 'ecm', label: 'E.C.M.' },
+  { action: 'fuelScoop', label: 'FUEL SCOOP' },
+  { action: 'trackTarget', label: 'TRACK OBJECT' },
   { action: 'energyBomb', label: 'ENERGY BOMB' },
   { action: 'escapePod', label: 'ESCAPE POD' },
   { action: 'dockingComputer', label: 'AUTO DOCK' },
+  { action: 'jumpWarp', label: 'DRIVE JUMP' },
   { action: 'hyperspace', label: 'HYPERSPACE' },
 ];
 
@@ -78,9 +84,12 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     missileLaunch: 'm',
     missileUnarm: 'u',
     ecm: 'e',
+    fuelScoop: 'f',
+    trackTarget: 'v',
     energyBomb: 'Tab',
     escapePod: 'Escape',
     dockingComputer: 'c',
+    jumpWarp: 'j',
     hyperspace: 'h',
   },
   NO_STRAFE: {
@@ -100,9 +109,12 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     missileLaunch: 'Mouse2',
     missileUnarm: 'u',
     ecm: 'Shift',
+    fuelScoop: 'f',
+    trackTarget: 'v',
     energyBomb: 'b',
     escapePod: 'Backquote',
     dockingComputer: 'c',
+    jumpWarp: 'j',
     hyperspace: 'h',
   },
   STRAFE: {
@@ -122,9 +134,12 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     missileLaunch: 'Mouse2',
     missileUnarm: 'u',
     ecm: 'Shift',
+    fuelScoop: 'f',
+    trackTarget: 'v',
     energyBomb: 'b',
     escapePod: 'Backquote',
     dockingComputer: 'c',
+    jumpWarp: 'j',
     hyperspace: 'h',
   },
 };

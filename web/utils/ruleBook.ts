@@ -1,0 +1,246 @@
+import { PARITY_MANIFEST } from '../../scripts/parity-manifest.mjs';
+import {
+  DOCKING_AHEAD_DOT_MIN,
+  DOCKING_ROLL_ALIGN_MIN,
+  DOCKING_SLOT_DOT_MAX,
+  DRIVE_JUMP_MAX_STEP,
+  FORGIVING_LANDING_MAX_SPEED,
+  FORGIVING_LANDING_SLOT_DOT_MAX,
+  LOCAL_BUBBLE_RADIUS,
+  PLANET_MASS_LOCK_DIST,
+  STATION_MATCH_ROLL,
+} from './space';
+import {
+  FLG_SLOW_ACTIVE_MAX,
+  FUEL_SCOOP_BUTTON_RANGE,
+  LASER_OVERHEAT_TEMP,
+  LEGAL_AGGRO_THRESHOLD,
+  LOW_ENERGY_ESCAPE_DIVISOR,
+  MAX_FUEL_LEVEL,
+  PASSIVE_SUN_SCOOP_MIN_TEMP,
+  PLANET_LANDING_RADIUS,
+  SHUTTLE_SPAWN_THRESHOLD,
+  STATION_MAX_VIPERS,
+  STATION_VIPER_SPAWN_THRESHOLD,
+  SUN_SCOOP_MAX_DISTANCE,
+  SUN_SCOOP_MIN_CABIN_TEMP,
+} from './swat';
+import { CONTROL_ACTION_LIST, ControlBindings, formatBinding } from './controls';
+
+export interface ManifestRule {
+  title: string;
+  summary: string;
+  formula?: string;
+}
+
+export interface InferredRuleEntry {
+  key: string;
+  cFile: string;
+  cFunction: string;
+  status: 'matched' | 'partial' | 'missing';
+  area: string;
+  title: string;
+  summary: string;
+  formula?: string;
+  divergence?: string;
+}
+
+export interface PendingTodoEntry {
+  key: string;
+  cFile: string;
+  cFunction: string;
+  status: 'partial' | 'missing';
+  area: string;
+  notes: string;
+  newkindIncomplete?: string;
+}
+
+export interface AreaParitySummary {
+  area: string;
+  matched: number;
+  partial: number;
+  missing: number;
+  total: number;
+  rules: InferredRuleEntry[];
+  pendingTodo: PendingTodoEntry[];
+}
+
+export interface RuleBookReport {
+  totalGameplay: number;
+  matched: number;
+  partial: number;
+  missing: number;
+  weightedPct: number;
+  inferredCount: number;
+  uninferredMatchedKeys: string[];
+  areas: AreaParitySummary[];
+  newkindFindings: { key: string; status: string; area: string; note: string }[];
+}
+
+export interface LiveConstantGroup {
+  title: string;
+  rows: { label: string; value: string }[];
+}
+
+export function getLiveConstantsGroups(): LiveConstantGroup[] {
+  return [
+    {
+      title: 'JUMP & NAVIGATION THRESHOLDS',
+      rows: [
+        { label: 'Planet / Sun Mass Lock', value: `< ${PLANET_MASS_LOCK_DIST}` },
+        { label: 'Local Ship/Station Bubble', value: `<= ${LOCAL_BUBBLE_RADIUS}` },
+        { label: 'Drive Jump Max Step', value: `${DRIVE_JUMP_MAX_STEP} units` },
+        { label: 'Max Fuel Capacity', value: `${(MAX_FUEL_LEVEL / 10).toFixed(1)} LY (${MAX_FUEL_LEVEL})` },
+      ],
+    },
+    {
+      title: 'AI, CRIME & STATION RULES',
+      rows: [
+        { label: 'Police Auto-Aggro Legal Status', value: `>= ${LEGAL_AGGRO_THRESHOLD}` },
+        { label: 'Max Angry Station Vipers', value: `${STATION_MAX_VIPERS} (roll >= ${STATION_VIPER_SPAWN_THRESHOLD})` },
+        { label: 'Friendly Shuttle Roll (8t)', value: `rand >= ${SHUTTLE_SPAWN_THRESHOLD}` },
+        { label: 'Planet Shuttle Landing Radius', value: `<= ${PLANET_LANDING_RADIUS}` },
+        { label: 'FLG_SLOW Active Turn Chance', value: `<= ${FLG_SLOW_ACTIVE_MAX}/255 (~20%)` },
+        { label: 'Low-Energy Escape Pod', value: `< 1/${LOW_ENERGY_ESCAPE_DIVISOR} maxEnergy` },
+      ],
+    },
+    {
+      title: 'SCOOPING, DOCKING & WEAPONS',
+      rows: [
+        { label: 'Fuel Scoop Button Range', value: `<= ${FUEL_SCOOP_BUTTON_RANGE} (y < 20)` },
+        { label: 'Sun Scoop Distance / Temp', value: `<= ${SUN_SCOOP_MAX_DISTANCE} | CT >= ${SUN_SCOOP_MIN_CABIN_TEMP}` },
+        { label: 'Passive Solar Skim Temp', value: `CT >= ${PASSIVE_SUN_SCOOP_MIN_TEMP} (+0.1 LY/8t)` },
+        { label: 'Laser Overheat Lockout', value: `LT >= ${LASER_OVERHEAT_TEMP}` },
+        { label: 'Station Match Roll (Landing)', value: `${STATION_MATCH_ROLL.toFixed(2)} (256/19)` },
+        { label: 'Standard Dock Align', value: `slot<=${DOCKING_SLOT_DOT_MAX} z>=${DOCKING_AHEAD_DOT_MIN} |ux|>=${DOCKING_ROLL_ALIGN_MIN}` },
+        { label: 'Forgiving Landing Dock', value: `speed<=${FORGIVING_LANDING_MAX_SPEED} slot<${FORGIVING_LANDING_SLOT_DOT_MAX}` },
+      ],
+    },
+  ];
+}
+
+export function getInferredRuleBook(): RuleBookReport {
+  const areaMap = new Map<string, AreaParitySummary>();
+  let matched = 0;
+  let partial = 0;
+  let missing = 0;
+  let inferredCount = 0;
+  const uninferredMatchedKeys: string[] = [];
+  const newkindFindings: { key: string; status: string; area: string; note: string }[] = [];
+
+  for (const [key, rawEntry] of Object.entries(PARITY_MANIFEST)) {
+    const entry = rawEntry as {
+      cFile: string;
+      name: string;
+      category: string;
+      status: 'matched' | 'partial' | 'missing' | 'excluded';
+      area: string;
+      ruleScope?: 'mechanic' | 'helper';
+      notes?: string;
+      rule?: ManifestRule;
+      newkindIncomplete?: string;
+    };
+
+    if (entry.category !== 'gameplay' || entry.status === 'excluded') continue;
+
+    if (entry.status === 'matched') matched++;
+    else if (entry.status === 'partial') partial++;
+    else if (entry.status === 'missing') missing++;
+
+    let bucket = areaMap.get(entry.area);
+    if (!bucket) {
+      bucket = {
+        area: entry.area,
+        matched: 0,
+        partial: 0,
+        missing: 0,
+        total: 0,
+        rules: [],
+        pendingTodo: [],
+      };
+      areaMap.set(entry.area, bucket);
+    }
+
+    if (entry.status === 'matched') bucket.matched++;
+    else if (entry.status === 'partial') bucket.partial++;
+    else if (entry.status === 'missing') bucket.missing++;
+    bucket.total++;
+
+    if (entry.rule) {
+      inferredCount++;
+      bucket.rules.push({
+        key,
+        cFile: entry.cFile,
+        cFunction: entry.name,
+        status: entry.status,
+        area: entry.area,
+        title: entry.rule.title,
+        summary: entry.rule.summary,
+        formula: entry.rule.formula,
+        divergence: entry.status === 'partial' ? entry.notes : undefined,
+      });
+    } else if (entry.status === 'matched' && entry.ruleScope !== 'helper') {
+      uninferredMatchedKeys.push(key);
+    }
+
+    if (entry.status === 'partial' || entry.status === 'missing') {
+      bucket.pendingTodo.push({
+        key,
+        cFile: entry.cFile,
+        cFunction: entry.name,
+        status: entry.status,
+        area: entry.area,
+        notes: entry.notes || '',
+        newkindIncomplete: entry.newkindIncomplete,
+      });
+    }
+
+    if (entry.newkindIncomplete) {
+      newkindFindings.push({
+        key,
+        status: entry.status,
+        area: entry.area,
+        note: entry.newkindIncomplete,
+      });
+    }
+  }
+
+  const totalGameplay = matched + partial + missing;
+  const weightedPct =
+    totalGameplay > 0 ? Math.round(((matched + partial * 0.5) / totalGameplay) * 1000) / 10 : 0;
+
+  return {
+    totalGameplay,
+    matched,
+    partial,
+    missing,
+    weightedPct,
+    inferredCount,
+    uninferredMatchedKeys,
+    areas: Array.from(areaMap.values()),
+    newkindFindings,
+  };
+}
+
+export const SYSTEM_FUNCTION_KEYS: { keyLabel: string; docked: string; flight: string }[] = [
+  { keyLabel: 'F1', docked: 'Launch Ship', flight: 'Front View' },
+  { keyLabel: 'F2', docked: '—', flight: 'Rear View' },
+  { keyLabel: 'F3', docked: '—', flight: 'Left View' },
+  { keyLabel: 'F4', docked: 'Equip Ship', flight: 'Right View' },
+  { keyLabel: 'F5', docked: 'Galactic Chart', flight: 'Galactic Chart' },
+  { keyLabel: 'F6', docked: 'Short-Range Chart', flight: 'Short-Range Chart' },
+  { keyLabel: 'F7', docked: 'Planet Data', flight: 'Planet Data' },
+  { keyLabel: 'F8', docked: 'Market Prices', flight: 'Market Prices' },
+  { keyLabel: 'F9', docked: 'Commander Status', flight: 'Commander Status' },
+  { keyLabel: 'F10', docked: 'Inventory', flight: 'Inventory' },
+  { keyLabel: 'F11', docked: 'Game Settings', flight: 'Game Settings' },
+  { keyLabel: 'CTRL+H', docked: '—', flight: 'Galactic Hyperdrive' },
+];
+
+export function getLiveKeyBindingDocs(activeBindings: ControlBindings): { action: string; label: string; keyText: string }[] {
+  return CONTROL_ACTION_LIST.map(({ action, label }) => ({
+    action,
+    label,
+    keyText: formatBinding(activeBindings[action]),
+  }));
+}
