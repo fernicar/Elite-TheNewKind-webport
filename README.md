@@ -10,6 +10,7 @@ Source code forked from fesh0r [newkind](https://github.com/fesh0r/newkind) as g
 
 ### 1.3 Demo Video
 https://github.com/user-attachments/assets/36108153-a523-49c6-b69a-9a0428456ce9
+https://youtu.be/LrxMP_2PgP0
 
 
 
