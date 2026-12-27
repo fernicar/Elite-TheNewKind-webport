@@ -2,7 +2,8 @@ import React, { useRef, useEffect, useState } from 'react';
 import { useGame } from '../context/GameContext';
 import { Screen, View, Vector3 } from '../types';
 import { WebGL2Renderer } from '../utils/webgl2/WebGL2Renderer';
-import { rotate_vec_3d } from '../utils/space';
+import { rotate_vec_3d, shouldRenderFrame } from '../utils/space';
+import { FPS_LIMIT_VALUES } from '../utils/storage';
 import { TouchControls } from './TouchControls';
 
 const transformPointForView = (p: Vector3, screen: Screen): Vector3 => {
@@ -235,17 +236,34 @@ export const SpaceView = () => {
     window.addEventListener('resize', syncCanvasSize);
 
     let animId = 0;
-    let lastTimeMs = performance.now();
+    let lastFrameMs = 0;
+    let isDisposed = false;
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+        lastFrameMs = 0;
+      } else if (!isDisposed && !animId) {
+        lastFrameMs = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const render = (nowMs: number) => {
+      animId = 0;
+      if (isDisposed || document.hidden) return;
       animId = requestAnimationFrame(render);
       if (contextLost || !renderer) return;
 
-      const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
-      lastTimeMs = nowMs;
+      const fpsCap = FPS_LIMIT_VALUES[settingsRef.current.fpsLimit] ?? 60;
+      if (!shouldRenderFrame(nowMs, lastFrameMs, fpsCap)) return;
 
-      // Keep backing buffer locked to post-scale screen pixels even if ancestor transform updates
-      syncCanvasSize();
+      const dtSec = lastFrameMs > 0 ? Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000)) : 0.016;
+      lastFrameMs = nowMs;
 
       const screen = screenRef.current;
       const inFlight =
@@ -336,10 +354,14 @@ export const SpaceView = () => {
       }
     };
 
-    animId = requestAnimationFrame(render);
+    if (!document.hidden) {
+      animId = requestAnimationFrame(render);
+    }
 
     return () => {
-      cancelAnimationFrame(animId);
+      isDisposed = true;
+      if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       ro.disconnect();
       window.removeEventListener('resize', syncCanvasSize);
       canvas.removeEventListener('webglcontextlost', onContextLost);

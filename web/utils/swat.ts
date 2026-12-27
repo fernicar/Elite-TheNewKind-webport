@@ -263,10 +263,78 @@ export function evaluateLaserDamage(
   return { damage: baseDamage, blockedByConstrictorShield: false };
 }
 
+export interface CheckMissilesResult {
+  targetLost: boolean;
+  invalidatedMissiles: number;
+}
+
+/**
+ * Ported from swat.c:check_missiles(int un).
+ * Disarms player lock when the targeted ship is destroyed/removed and marks
+ * any in-flight missiles tracking `un` with FLG_DEAD.
+ */
+export function check_missiles(
+  un: number,
+  universe: UniverseObject[],
+  currentTargetIndex: number | null = null,
+  onTargetLost?: () => void
+): CheckMissilesResult {
+  let targetLost = false;
+  if (currentTargetIndex !== null && currentTargetIndex === un) {
+    targetLost = true;
+    onTargetLost?.();
+  }
+
+  let invalidatedMissiles = 0;
+  for (let i = 0; i < universe.length; i++) {
+    const obj = universe[i];
+    if (obj && obj.type === ShipType.MISSILE && obj.target === un && !(obj.flags & FLG_DEAD)) {
+      obj.flags |= FLG_DEAD;
+      invalidatedMissiles++;
+    }
+  }
+
+  return { targetLost, invalidatedMissiles };
+}
+
+export const LOOT_DROP_ROLL_LIMIT = 128; // swat.c:276 (cnt >= 128 returns no non-rock loot)
+
+/**
+ * Ported from swat.c:launch_loot(int un, int loot).
+ * Rocks drop 0-3 fragments. Cargo/Alloy drops require roll < 128 (~50%) and
+ * are masked by SHIP_DATA[type].maxLoot & 15.
+ */
+export function launch_loot(
+  un: number,
+  lootType: number,
+  universe: UniverseObject[],
+  rollFn: () => number = rand255
+): number {
+  const obj = universe[un];
+  if (!obj) return 0;
+
+  let cnt: number;
+  if (lootType === ShipType.ROCK) {
+    cnt = rollFn() & 3;
+  } else {
+    cnt = rollFn();
+    if (cnt >= LOOT_DROP_ROLL_LIMIT) return 0;
+    const maxLoot = SHIP_DATA[obj.type]?.maxLoot ?? 0;
+    cnt &= maxLoot;
+    cnt &= 15;
+  }
+
+  for (let i = 0; i < cnt; i++) {
+    launch_enemy(un, lootType, 0, 0, universe);
+  }
+  return cnt;
+}
+
 export function explode_object(
   un: number,
   universe: UniverseObject[],
-  onDestroyed?: (index: number, obj: UniverseObject) => void
+  onDestroyed?: (index: number, obj: UniverseObject) => void,
+  rollFn: () => number = rand255
 ): void {
   const obj = universe[un];
   if (!obj || (obj.flags & FLG_DEAD)) return;
@@ -277,17 +345,14 @@ export function explode_object(
   obj.exp_delta = 18;
   obj.exp_seed = randint();
 
+  check_missiles(un, universe);
   onDestroyed?.(un, obj);
 
   if (obj.type === ShipType.ASTEROID) {
-    const cnt = rand255() & 3;
-    for (let i = 0; i < cnt; i++) launch_enemy(un, ShipType.ROCK, 0, 0, universe);
+    launch_loot(un, ShipType.ROCK, universe, rollFn);
   } else if (obj.type > ShipType.ROCK && obj.type !== ShipType.CORIOLIS && obj.type !== ShipType.DODEC) {
-    const cnt = rand255() & 3;
-    for (let i = 0; i < cnt; i++) {
-      const lootType = rand255() & 1 ? ShipType.ALLOY : ShipType.CARGO;
-      launch_enemy(un, lootType, 0, 0, universe);
-    }
+    launch_loot(un, ShipType.ALLOY, universe, rollFn);
+    launch_loot(un, ShipType.CARGO, universe, rollFn);
   }
 }
 
@@ -959,6 +1024,29 @@ export function create_cougar(universe: UniverseObject[]): number {
   return newship;
 }
 
+/**
+ * Ported from swat.c:create_trader(void).
+ * Spawns a Cobra Mk III .. Anaconda trader facing the player with randomized
+ * roll, velocity, bravery, and 50% ECM chance.
+ */
+export function create_trader(
+  universe: UniverseObject[],
+  rollFn: () => number = rand255
+): number {
+  const type = ShipType.COBRA3 + (rollFn() & 3);
+  const un = create_other_ship(type, universe);
+  if (un !== -1) {
+    const rnd = rollFn();
+    universe[un].rotmat[0].x = -1.0;
+    universe[un].rotmat[2].z = -1.0;
+    universe[un].rotz = rollFn() & 7;
+    universe[un].velocity = (rnd & 31) | 16;
+    universe[un].bravery = rnd / 2;
+    if (rnd & 1) universe[un].flags |= FLG_HAS_ECM;
+  }
+  return un;
+}
+
 export function random_encounter(
   universe: UniverseObject[],
   docked: boolean,
@@ -988,17 +1076,7 @@ export function random_encounter(
   }
 
   if ((rollFn() & 7) === 0) {
-    const type = ShipType.COBRA3 + (rollFn() & 3);
-    const un = create_other_ship(type, universe);
-    if (un !== -1) {
-      const rnd = rollFn();
-      universe[un].rotmat[0].x = -1.0;
-      universe[un].rotmat[2].z = -1.0;
-      universe[un].rotz = rollFn() & 7;
-      universe[un].velocity = (rnd & 31) | 16;
-      universe[un].bravery = rnd / 2;
-      if (rnd & 1) universe[un].flags |= FLG_HAS_ECM;
-    }
+    create_trader(universe, rollFn);
     return;
   }
 
@@ -1023,6 +1101,9 @@ export function random_encounter(
   check_for_others(universe, context?.government ?? 0, context, rollFn);
 }
 
+export const HITBOX_SCALE_CLASSIC = 1.0;   // Exact swat.c:in_target (x^2 + y^2 <= size)
+export const HITBOX_SCALE_GENEROUS = 1.4;  // Modernized wider hit tolerance
+
 /**
  * Authentic Elite 3D sight hit test (ported from swat.c in_target)
  * Checks objects in the active cockpit view (Front / Rear / Left / Right) along +Z!
@@ -1030,7 +1111,8 @@ export function random_encounter(
 export function check_target(
   universe: UniverseObject[],
   _laserType: number,
-  screen: Screen = Screen.FRONT_VIEW
+  screen: Screen = Screen.FRONT_VIEW,
+  hitboxScale: number = HITBOX_SCALE_GENEROUS
 ): number {
   let bestHit = -1;
   let minZ = Infinity;
@@ -1046,8 +1128,7 @@ export function check_target(
     if (z <= 0) continue; // Behind active view
 
     const size = SHIP_DATA[obj.type]?.size || 4000;
-    // Authentic Elite check: x^2 + y^2 <= size (generous for close/mid range, scales naturally with size)
-    if (x * x + y * y <= size * 1.4) {
+    if (x * x + y * y <= size * hitboxScale) {
       if (z < minZ) {
         minZ = z;
         bestHit = i;

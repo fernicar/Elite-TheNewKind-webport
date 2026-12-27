@@ -1,6 +1,17 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { ShipType, FLG_DEAD, FLG_CLOAKED, Condition, Screen } from '../types';
+import { ShipType, FLG_ANGRY, FLG_HOSTILE, Condition, Screen } from '../types';
+import { projectScannerBlip, shouldRenderFrame } from '../utils/space';
+import { FPS_LIMIT_VALUES } from '../utils/storage';
+import {
+  SVG_DASH_H,
+  SVG_DASH_W,
+  SVG_DASHBOARD_LAYOUT_EVENT,
+  SvgDashboardLayout,
+  computeCircleCompensateX,
+  getDashboardGridGeometry,
+  loadSvgDashboardLayout,
+} from './svgDashboardLayout';
 
 const MAX_SCANNER_BLIPS = 32;
 
@@ -18,19 +29,13 @@ const R_BAR_X = 414;
 const R_BAR_W = 67;
 const R_BAR_H = 11;
 
-const SX = 256;
-const SY = 85;
-const SRX = 136;
-const SRY = 44;
-
-const CX = 384;
-const CY = 30;
-const CR = 24;
-
 export const SvgDashboard = () => {
-  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen, witchspace } = useGame();
+  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen, witchspace, settings } = useGame();
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState<SvgDashboardLayout>(() => loadSvgDashboardLayout());
+  const [circleScaleX, setCircleScaleX] = useState(1);
 
-  // Refs synced with latest game state for 60fps zero-re-render RAF updates
+  // Refs synced with latest game state for smooth zero-re-render RAF updates
   const flightStateRef = useRef(flightState);
   const commanderRef = useRef(commander);
   const targetIndexRef = useRef(targetIndex);
@@ -39,6 +44,48 @@ export const SvgDashboard = () => {
   const conditionRef = useRef(condition);
   const currentScreenRef = useRef(currentScreen);
   const witchspaceRef = useRef(witchspace);
+  const settingsRef = useRef(settings);
+  const layoutRef = useRef(layout);
+  const drawOnceRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => { layoutRef.current = layout; }, [layout]);
+
+  // Listen for live layout updates applied from the Dashboard Tracer helper
+  useEffect(() => {
+    const onLayoutChange = (e: Event) => {
+      const detail = (e as CustomEvent<SvgDashboardLayout>).detail;
+      if (detail) {
+        setLayout(detail);
+        layoutRef.current = detail;
+        drawOnceRef.current?.();
+      } else {
+        const next = loadSvgDashboardLayout();
+        setLayout(next);
+        layoutRef.current = next;
+        drawOnceRef.current?.();
+      }
+    };
+    window.addEventListener(SVG_DASHBOARD_LAYOUT_EVENT, onLayoutChange);
+    return () => window.removeEventListener(SVG_DASHBOARD_LAYOUT_EVENT, onLayoutChange);
+  }, []);
+
+  // Measure actual dashboard aspect ratio so circular instruments (compass/safe) stay true circles
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const syncAspect = () => {
+      const next = computeCircleCompensateX(el.clientWidth, el.clientHeight, SVG_DASH_W, SVG_DASH_H);
+      setCircleScaleX((prev) => (Math.abs(prev - next) < 0.002 ? prev : next));
+    };
+    syncAspect();
+    const ro = new ResizeObserver(syncAspect);
+    ro.observe(el);
+    window.addEventListener('resize', syncAspect);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', syncAspect);
+    };
+  }, []);
 
   useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
   useEffect(() => { commanderRef.current = commander; }, [commander]);
@@ -48,6 +95,7 @@ export const SvgDashboard = () => {
   useEffect(() => { conditionRef.current = condition; }, [condition]);
   useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
   useEffect(() => { witchspaceRef.current = witchspace; }, [witchspace]);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
 
   // Direct SVG element refs for smooth 60fps updates
   const fsBarRef = useRef<SVGRectElement>(null);
@@ -79,8 +127,6 @@ export const SvgDashboard = () => {
   const blipHeadRefs = useRef<(SVGRectElement | null)[]>([]);
 
   useEffect(() => {
-    let animId: number;
-
     const setRightAlignedBar = (el: SVGRectElement | null, val: number, max: number) => {
       if (!el) return;
       const ratio = Math.max(0, Math.min(1, val / max));
@@ -105,9 +151,7 @@ export const SvgDashboard = () => {
       el.setAttribute('width', w.toFixed(2));
     };
 
-    const render = () => {
-      animId = requestAnimationFrame(render);
-
+    const drawFrame = () => {
       const fState = flightStateRef.current;
       const cmdr = commanderRef.current;
       const tIndex = targetIndexRef.current;
@@ -158,6 +202,7 @@ export const SvgDashboard = () => {
       }
 
       // Compass dot (tracks Space Station or Planet; disabled in Witchspace)
+      const cp = layoutRef.current.compass;
       const station = univ.find(u => u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC);
       const target = witchspaceRef.current ? undefined : (station || univ.find(u => u.type === ShipType.PLANET));
       if (target && compassDotRef.current && compassGlowRef.current) {
@@ -166,8 +211,8 @@ export const SvgDashboard = () => {
           const dx = target.location.x / dist;
           const dy = target.location.y / dist;
           const dz = target.location.z / dist;
-          const dotX = CX + dx * (CR * 0.78);
-          const dotY = CY - dy * (CR * 0.78);
+          const dotX = cp.cx + dx * (cp.r * 0.78);
+          const dotY = cp.cy - dy * (cp.r * 0.78);
           const color = dz >= 0 ? '#2bff66' : '#ff3333';
           compassDotRef.current.setAttribute('cx', dotX.toFixed(2));
           compassDotRef.current.setAttribute('cy', dotY.toFixed(2));
@@ -225,26 +270,25 @@ export const SvgDashboard = () => {
         }
       }
 
-      // 3D Scanner Blips
+      // 3D Scanner Blips (hidden when docked; shared projection + rim clamp in flight)
       let blipIdx = 0;
+      if (cond !== Condition.DOCKED) {
+      const policeFlash = Math.floor(Date.now() / 160) % 2 === 0;
+      const gLayout = layoutRef.current.grid;
+      const scannerBounds = { cx: gLayout.cx, cy: gLayout.cy, rx: gLayout.rx, ry: gLayout.ry };
       for (let i = 0; i < univ.length && blipIdx < MAX_SCANNER_BLIPS; i++) {
         const obj = univ[i];
-        if (obj.type <= 0 || (obj.flags & FLG_DEAD) || (obj.flags & FLG_CLOAKED)) continue;
+        const proj = projectScannerBlip(obj, scannerBounds);
+        if (!proj) continue;
 
-        const x = obj.location.x / 256;
-        const z = obj.location.z / 256;
-        const y = obj.location.y / 256;
-        if (Math.abs(x) > 60 || Math.abs(z) > 60) continue;
-
-        const screenX = SX + x * (SRX / 66);
-        const screenZ = SY - (z / 4) * (SRY / 44);
-        const screenH = screenZ - y / 2;
+        const { screenX, screenZ, screenH, outOfRange } = proj;
 
         let color = '#ffffff';
-        if (obj.type === ShipType.CORIOLIS || obj.type === ShipType.DODEC) color = '#2bff66';
-        else if (obj.type === ShipType.MISSILE) color = '#ff3838';
-        else if (obj.flags & 8) color = '#ffd83b';
         if (i === tIndex) color = '#ff4dff';
+        else if (obj.type === ShipType.CORIOLIS || obj.type === ShipType.DODEC) color = '#2bff66';
+        else if (obj.type === ShipType.MISSILE) color = '#ff3838';
+        else if (obj.type === ShipType.VIPER) color = (obj.flags & FLG_ANGRY) && !policeFlash ? '#ff4d6d' : '#38bdf8';
+        else if (obj.flags & (FLG_ANGRY | FLG_HOSTILE)) color = '#ffd83b';
 
         const stem = blipStemRefs.current[blipIdx];
         const base = blipBaseRefs.current[blipIdx];
@@ -255,21 +299,30 @@ export const SvgDashboard = () => {
           stem.setAttribute('x2', screenX.toFixed(1));
           stem.setAttribute('y2', screenH.toFixed(1));
           stem.setAttribute('stroke', color);
-          stem.setAttribute('opacity', '0.85');
+          stem.setAttribute('opacity', outOfRange ? '0.5' : '0.85');
 
-          base.setAttribute('x1', (screenX - 1.8).toFixed(1));
+          base.setAttribute('x1', (screenX - (outOfRange ? 2.6 : 1.8)).toFixed(1));
           base.setAttribute('y1', screenZ.toFixed(1));
-          base.setAttribute('x2', (screenX + 1.8).toFixed(1));
+          base.setAttribute('x2', (screenX + (outOfRange ? 2.6 : 1.8)).toFixed(1));
           base.setAttribute('y2', screenZ.toFixed(1));
           base.setAttribute('stroke', color);
-          base.setAttribute('opacity', '0.5');
+          base.setAttribute('opacity', outOfRange ? '0.85' : '0.5');
 
           head.setAttribute('x', (screenX - 2.3).toFixed(1));
           head.setAttribute('y', (screenH - 1.7).toFixed(1));
-          head.setAttribute('fill', color);
-          head.setAttribute('opacity', '1');
+          if (outOfRange) {
+            head.setAttribute('fill', 'none');
+            head.setAttribute('stroke', color);
+            head.setAttribute('stroke-width', '1.1');
+            head.setAttribute('opacity', '0.95');
+          } else {
+            head.setAttribute('fill', color);
+            head.setAttribute('stroke', 'none');
+            head.setAttribute('opacity', '1');
+          }
         }
         blipIdx++;
+      }
       }
 
       // Hide unused pooled blips
@@ -283,9 +336,62 @@ export const SvgDashboard = () => {
       }
     };
 
-    render();
-    return () => cancelAnimationFrame(animId);
-  }, [universe]);
+    drawOnceRef.current = drawFrame;
+    drawFrame();
+
+    if (condition === Condition.DOCKED) {
+      return () => {
+        drawOnceRef.current = null;
+      };
+    }
+
+    let animId = 0;
+    let lastFrameMs = 0;
+    let isDisposed = false;
+
+    const render = (nowMs: number) => {
+      animId = 0;
+      if (isDisposed || document.hidden) return;
+      animId = requestAnimationFrame(render);
+
+      const fpsCap = FPS_LIMIT_VALUES[settingsRef.current.fpsLimit] ?? 60;
+      if (!shouldRenderFrame(nowMs, lastFrameMs, fpsCap)) return;
+      lastFrameMs = nowMs;
+      drawFrame();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animId) {
+          cancelAnimationFrame(animId);
+          animId = 0;
+        }
+        lastFrameMs = 0;
+      } else if (!isDisposed && !animId) {
+        lastFrameMs = 0;
+        animId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (!document.hidden) {
+      animId = requestAnimationFrame(render);
+    }
+
+    return () => {
+      isDisposed = true;
+      drawOnceRef.current = null;
+      if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [universe, condition]);
+
+  // Redraw once when docked state props change (e.g. buying fuel/missiles or opening Dashboard Guide)
+  useEffect(() => {
+    if (condition === Condition.DOCKED) {
+      drawOnceRef.current?.();
+    }
+  }, [condition, currentScreen, commander.fuel, commander.missiles, flightState, ecmActive, targetIndex, missileArmed, witchspace, settings.fpsLimit, layout]);
 
   // Maximized gauge rows geometry (tight spacing, giant labels)
   const leftShieldRows = [
@@ -310,11 +416,19 @@ export const SvgDashboard = () => {
     { cellY: 136, barY: 140, textY: 154 },
   ];
 
+  const { grid, coin, compass, ecm, safe, plate } = layout;
+  const gridGeom = getDashboardGridGeometry(grid);
+  const scaleXStr = circleScaleX.toFixed(4);
+  const plateTopLeft = plate.cx - plate.topW / 2;
+  const plateTopRight = plate.cx + plate.topW / 2;
+  const plateBotLeft = plate.cx - plate.botW / 2;
+  const plateBotRight = plate.cx + plate.botW / 2;
+
   return (
-    <div className="w-full h-full pointer-events-none bg-[#090c12]">
+    <div ref={wrapperRef} className="w-full h-full pointer-events-none bg-[#090c12]">
       <svg
         data-capture-svg="dashboard"
-        viewBox="0 0 512 160"
+        viewBox={`0 0 ${SVG_DASH_W} ${SVG_DASH_H}`}
         preserveAspectRatio="none"
         className="w-full h-full block select-none"
       >
@@ -332,12 +446,16 @@ export const SvgDashboard = () => {
             <stop offset="100%" stopColor="#0e131c" />
           </linearGradient>
 
-          <linearGradient id="svgCollar" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#3b4554" />
-            <stop offset="25%" stopColor="#8d9bae" />
-            <stop offset="50%" stopColor="#cfd8e3" />
-            <stop offset="75%" stopColor="#8d9bae" />
-            <stop offset="100%" stopColor="#3b4554" />
+          <linearGradient id="svgCoinWall" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#1f2630" />
+            <stop offset="10%" stopColor="#6c788a" />
+            <stop offset="22%" stopColor="#cfd7e3" />
+            <stop offset="34%" stopColor="#7a8799" />
+            <stop offset="50%" stopColor="#b8c4d4" />
+            <stop offset="68%" stopColor="#5e6a7d" />
+            <stop offset="84%" stopColor="#9aa7b8" />
+            <stop offset="94%" stopColor="#465161" />
+            <stop offset="100%" stopColor="#191f28" />
           </linearGradient>
 
           <linearGradient id="svgPlate" x1="0" y1="0" x2="0" y2="1">
@@ -347,10 +465,10 @@ export const SvgDashboard = () => {
           </linearGradient>
 
           {/* CRT Radar & Compass Glass */}
-          <radialGradient id="svgScannerWell" cx="50%" cy="46%" r="55%">
-            <stop offset="0%" stopColor="#26050a" />
-            <stop offset="68%" stopColor="#120205" />
-            <stop offset="100%" stopColor="#050002" />
+          <radialGradient id="svgCoinPit" cx="50%" cy="44%" r="58%">
+            <stop offset="0%" stopColor="#080102" />
+            <stop offset="72%" stopColor="#020001" />
+            <stop offset="100%" stopColor="#000000" />
           </radialGradient>
 
           <radialGradient id="svgCompassWell" cx="45%" cy="40%" r="60%">
@@ -394,7 +512,7 @@ export const SvgDashboard = () => {
           </filter>
 
           <clipPath id="svgScannerClip">
-            <ellipse cx={SX} cy={SY} rx={SRX} ry={SRY} />
+            <ellipse cx={grid.cx} cy={grid.cy} rx={grid.rx} ry={grid.ry} />
           </clipPath>
         </defs>
 
@@ -424,7 +542,7 @@ export const SvgDashboard = () => {
             </text>
             <rect x={L_BAR_X} y={row.barY} width={L_BAR_W} height={L_BAR_H} rx="1" fill="#131924" stroke="#243042" strokeWidth="0.6" />
             <rect ref={row.ref} x={L_BAR_X} y={row.barY} width={L_BAR_W} height={L_BAR_H} rx="1" fill={row.fill} />
-            <line x1={L_BAR_X} y1={row.barY + L_BAR_H + 2} x2={L_BAR_X + L_BAR_W} y2={row.barY + L_BAR_H + 2} stroke="#22c55e" strokeWidth="0.8" opacity="0.8" />
+            <line x1={L_BAR_X} y1={row.barY + L_BAR_H + 2} x2={L_BAR_X + L_BAR_W} y2={row.barY + L_BAR_H + 2} stroke="#22c55e" strokeWidth="1.6" shapeRendering="crispEdges" opacity="0.95" />
           </g>
         ))}
 
@@ -448,11 +566,12 @@ export const SvgDashboard = () => {
             <rect ref={row.ref} x={L_BAR_X} y={row.barY} width={L_BAR_W} height={L_BAR_H} rx="1" fill={row.fill} />
             {/* Graduated green scale ticks */}
             <path
-              d={`M${L_BAR_X} ${row.barY + L_BAR_H + 2.5} h${L_BAR_W} M${L_BAR_X} ${row.barY + L_BAR_H + 2.5} v-2.2 M${L_BAR_X + 16.75} ${row.barY + L_BAR_H + 2.5} v-2.2 M${L_BAR_X + 33.5} ${row.barY + L_BAR_H + 2.5} v-2.8 M${L_BAR_X + 50.25} ${row.barY + L_BAR_H + 2.5} v-2.2 M${L_BAR_X + L_BAR_W} ${row.barY + L_BAR_H + 2.5} v-2.2`}
+              d={`M${L_BAR_X} ${row.barY + L_BAR_H + 2.5} h${L_BAR_W} M${L_BAR_X} ${row.barY + L_BAR_H + 2.5} v-2.8 M${L_BAR_X + 16.75} ${row.barY + L_BAR_H + 2.5} v-2.8 M${L_BAR_X + 33.5} ${row.barY + L_BAR_H + 2.5} v-3.6 M${L_BAR_X + 50.25} ${row.barY + L_BAR_H + 2.5} v-2.8 M${L_BAR_X + L_BAR_W} ${row.barY + L_BAR_H + 2.5} v-2.8`}
               stroke="#22c55e"
-              strokeWidth="0.8"
+              strokeWidth="1.6"
               fill="none"
-              opacity="0.8"
+              shapeRendering="crispEdges"
+              opacity="0.95"
             />
           </g>
         ))}
@@ -481,131 +600,117 @@ export const SvgDashboard = () => {
         ))}
 
         {/* ================= CENTER CONSOLE ================= */}
-        {/* Condition / Safe Annunciator (Bottom-Right, directly below the blue compass) */}
-        <g transform="translate(388, 141)">
-          <circle cx="0" cy="0" r="14.5" fill="#141a24" stroke="#475569" strokeWidth="1.2" />
-          <circle ref={condRingRef} cx="0" cy="0" r="11.5" fill="#090d14" stroke="#38bdf8" strokeWidth="1.4" />
-          <circle ref={condLampRef} cx="0" cy="0" r="9.5" fill="#112a36" />
-          {/* Specular glass glint */}
-          <ellipse cx="-3" cy="-3.8" rx="3.2" ry="1.7" fill="#ffffff" opacity="0.25" transform="rotate(-25 -3 -3.8)" />
-          <text
-            ref={safeTextRef}
-            x="0"
-            y="6"
-            textAnchor="middle"
-            fill="#e0f7ff"
-            fontFamily="var(--app-font, monospace)"
-            fontWeight="bold"
-            fontSize="18"
-            filter="url(#svgGlow)"
-          >
-            S
-          </text>
-        </g>
-
-        {/* E.C.M. Annunciator (Bottom-Left of Scanner) */}
-        <g transform="translate(105, 128)">
-          <rect
-            ref={ecmBoxRef}
-            x="0"
-            y="0"
-            width="28"
-            height="28"
-            rx="3"
-            fill="#0e131a"
-            stroke="#2a3444"
-            strokeWidth="1.4"
+        {/* 1. Metallic Coin Base & Edge (behind red radar, plate, ECM, Safe, Compass) */}
+        <g pointerEvents="none">
+          <ellipse
+            cx={coin.cx}
+            cy={coin.cy + coin.wallH + 1.5}
+            rx={coin.rx + 2}
+            ry={coin.ry + 1}
+            fill="#020305"
+            opacity="0.9"
           />
-          <text
-            ref={ecmTextRef}
-            x="14"
-            y="22"
-            textAnchor="middle"
-            fill="#283344"
-            fontFamily="var(--app-font, monospace)"
-            fontWeight="bold"
-            fontSize="23"
-          >
-            E
-          </text>
-        </g>
-
-        {/* Compass (Top-Right of Scanner) */}
-        <g>
-          <circle cx={CX} cy={CY} r={CR + 3} fill="#18202c" stroke="#4b5a70" strokeWidth="1.1" />
-          <circle cx={CX} cy={CY} r={CR} fill="url(#svgCompassWell)" stroke="#2563eb" strokeWidth="1.9" />
-          {/* Rim sheen */}
           <path
-            d={`M ${CX - CR * 0.72} ${CY - CR * 0.69} A ${CR} ${CR} 0 0 1 ${CX + CR * 0.15} ${CY - CR * 0.99}`}
-            fill="none"
-            stroke="#93c5fd"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-            opacity="0.7"
+            d={`M ${coin.cx - coin.rx} ${coin.cy} L ${coin.cx - coin.rx} ${coin.cy + coin.wallH} A ${coin.rx} ${coin.ry} 0 0 0 ${coin.cx + coin.rx} ${coin.cy + coin.wallH} L ${coin.cx + coin.rx} ${coin.cy} A ${coin.rx} ${coin.ry} 0 0 1 ${coin.cx - coin.rx} ${coin.cy} Z`}
+            fill="url(#svgCoinWall)"
+            stroke="#0b0f16"
+            strokeWidth="1.2"
           />
-          {/* Crosshairs */}
-          <line x1={CX - CR + 3} y1={CY} x2={CX + CR - 3} y2={CY} stroke="#38bdf8" strokeWidth="0.8" strokeDasharray="1.8 2.4" opacity="0.65" />
-          <line x1={CX} y1={CY - CR + 3} x2={CX} y2={CY + CR - 3} stroke="#38bdf8" strokeWidth="0.8" strokeDasharray="1.8 2.4" opacity="0.65" />
-          <circle cx={CX} cy={CY} r={CR * 0.45} fill="none" stroke="#1d4ed8" strokeWidth="0.6" opacity="0.55" />
-          {/* Live Compass Target Dot */}
-          <circle ref={compassGlowRef} cx={CX} cy={CY} r="6.5" fill="#2bff66" opacity="0" />
-          <circle ref={compassDotRef} cx={CX} cy={CY} r="3.2" fill="#2bff66" opacity="0" />
+          <path
+            d={`M ${coin.cx - coin.rx + 1} ${coin.cy + 2} A ${coin.rx - 1} ${coin.ry - 0.5} 0 0 0 ${coin.cx + coin.rx - 1} ${coin.cy + 2}`}
+            fill="none"
+            stroke="#e2e8f0"
+            strokeWidth="1.0"
+            opacity="0.6"
+          />
+          <path
+            d={`M ${coin.cx - coin.rx + 1} ${coin.cy + coin.wallH - 1} A ${coin.rx - 1} ${coin.ry - 0.5} 0 0 0 ${coin.cx + coin.rx - 1} ${coin.cy + coin.wallH - 1}`}
+            fill="none"
+            stroke="#05070b"
+            strokeWidth="1.2"
+            opacity="0.88"
+          />
+          <ellipse
+            cx={coin.cx}
+            cy={coin.cy}
+            rx={coin.rx}
+            ry={coin.ry}
+            fill="#000000"
+            stroke="#8f9db2"
+            strokeWidth="1.6"
+          />
         </g>
 
-        {/* 3D Scanner Metallic Cradle & "- ELITE -" Nameplate */}
-        <path
-          d={`M ${SX - SRX - 5} ${SY + 6} A ${SRX + 6} ${SRY + 13} 0 0 0 ${SX + SRX + 5} ${SY + 6} L ${SX + SRX + 2} ${SY + 12} A ${SRX + 3} ${SRY + 18} 0 0 1 ${SX - SRX - 2} ${SY + 12} Z`}
-          fill="url(#svgCollar)"
-          stroke="#1e2633"
-          strokeWidth="0.9"
+        {/* 2. Hovering Classic Elite Red Radar (solid black fill covers coin edge) */}
+        <ellipse
+          cx={grid.cx}
+          cy={grid.cy}
+          rx={grid.rx}
+          ry={grid.ry}
+          fill="#000000"
+          stroke="#ee2222"
+          strokeWidth="1.75"
         />
-        <polygon
-          points={`${SX - 54},133 ${SX + 54},133 ${SX + 46},157 ${SX - 46},157`}
-          fill="url(#svgPlate)"
-          stroke="#cbd5e1"
-          strokeWidth="0.9"
-        />
-        <text
-          x={SX}
-          y="151"
-          textAnchor="middle"
-          fill="#0b0f17"
-          fontFamily="var(--app-font, monospace)"
-          fontWeight="bold"
-          fontSize="16.5"
-          letterSpacing="1"
-        >
-          - ELITE -
-        </text>
-
-        {/* 3D Scanner Well & Perspective Grid */}
-        <ellipse cx={SX} cy={SY} rx={SRX + 2} ry={SRY + 2} fill="#1b060a" stroke="#6b1d28" strokeWidth="1.2" />
-        <ellipse cx={SX} cy={SY} rx={SRX} ry={SRY} fill="url(#svgScannerWell)" stroke="#dc2626" strokeWidth="1.3" />
 
         <g clipPath="url(#svgScannerClip)">
-          {/* Concentric Range Ellipses */}
-          <ellipse cx={SX} cy={SY} rx={SRX * 0.66} ry={SRY * 0.66} fill="none" stroke="#991b1b" strokeWidth="0.8" strokeDasharray="2 3" opacity="0.7" />
-          <ellipse cx={SX} cy={SY} rx={SRX * 0.33} ry={SRY * 0.33} fill="none" stroke="#991b1b" strokeWidth="0.8" strokeDasharray="2 3" opacity="0.7" />
+          {/* Horizontal perspective dashed lines: 4 above, 1 center, 3 below (chunky pixel style) */}
+          {gridGeom.horizLines.map((ln, idx) => (
+            <line
+              key={`h-${idx}`}
+              x1={ln.x1.toFixed(1)}
+              y1={ln.y.toFixed(1)}
+              x2={ln.x2.toFixed(1)}
+              y2={ln.y.toFixed(1)}
+              stroke={ln.isCenter ? '#ff2a2a' : '#d61c1c'}
+              strokeWidth={ln.isCenter ? '1.8' : '1.5'}
+              strokeDasharray="2.8 2.4"
+              shapeRendering="crispEdges"
+              opacity={ln.isCenter ? '0.96' : '0.88'}
+            />
+          ))}
 
-          {/* Perspective Grid Lines */}
-          <line x1={SX - SRX} y1={SY} x2={SX + SRX} y2={SY} stroke="#b91c1c" strokeWidth="0.9" opacity="0.65" />
-          <line x1={SX} y1={SY - SRY} x2={SX} y2={SY + SRY} stroke="#b91c1c" strokeWidth="0.9" opacity="0.65" />
-          <line x1={SX - SRX * 0.72} y1={SY - SRY} x2={SX + SRX * 0.72} y2={SY + SRY} stroke="#7f1d1d" strokeWidth="0.7" opacity="0.6" />
-          <line x1={SX + SRX * 0.72} y1={SY - SRY} x2={SX - SRX * 0.72} y2={SY + SRY} stroke="#7f1d1d" strokeWidth="0.7" opacity="0.6" />
-          <line x1={SX - SRX * 0.34} y1={SY - SRY} x2={SX + SRX * 0.34} y2={SY + SRY} stroke="#7f1d1d" strokeWidth="0.7" opacity="0.55" />
-          <line x1={SX + SRX * 0.34} y1={SY - SRY} x2={SX - SRX * 0.34} y2={SY + SRY} stroke="#7f1d1d" strokeWidth="0.7" opacity="0.55" />
+          {/* Vertical perspective dashed lines: 3 left, 1 center, 3 right converging to VP outside ellipse */}
+          {gridGeom.vertLines.map((ln, idx) => (
+            <line
+              key={`v-${idx}`}
+              x1={ln.x1.toFixed(1)}
+              y1={ln.y1.toFixed(1)}
+              x2={ln.x2.toFixed(1)}
+              y2={ln.y2.toFixed(1)}
+              stroke={ln.isCenter ? '#ff2a2a' : '#d61c1c'}
+              strokeWidth={ln.isCenter ? '1.8' : '1.5'}
+              strokeDasharray="2.8 2.4"
+              shapeRendering="crispEdges"
+              opacity={ln.isCenter ? '0.96' : '0.88'}
+            />
+          ))}
 
-          {/* Forward View Cone Wedge */}
-          <polygon
-            points={`${SX},${SY} ${SX - 52},${SY - SRY} ${SX + 52},${SY - SRY}`}
-            fill="#f59e0b"
-            opacity="0.06"
+          {/* Pixelated ±FOV° forward lines from center */}
+          <line
+            x1={grid.cx}
+            y1={grid.cy}
+            x2={(grid.cx - gridGeom.fovDx).toFixed(1)}
+            y2={(grid.cy - gridGeom.fovDy).toFixed(1)}
+            stroke="#ff3b3b"
+            strokeWidth="1.8"
+            strokeDasharray="2.2 2.2"
+            shapeRendering="crispEdges"
+            opacity="0.98"
           />
-          <line x1={SX} y1={SY} x2={SX - 52} y2={SY - SRY} stroke="#d97706" strokeWidth="1.05" opacity="0.75" />
-          <line x1={SX} y1={SY} x2={SX + 52} y2={SY - SRY} stroke="#d97706" strokeWidth="1.05" opacity="0.75" />
+          <line
+            x1={grid.cx}
+            y1={grid.cy}
+            x2={(grid.cx + gridGeom.fovDx).toFixed(1)}
+            y2={(grid.cy - gridGeom.fovDy).toFixed(1)}
+            stroke="#ff3b3b"
+            strokeWidth="1.8"
+            strokeDasharray="2.2 2.2"
+            shapeRendering="crispEdges"
+            opacity="0.98"
+          />
 
           {/* Player Center Dot */}
-          <rect x={SX - 1.5} y={SY - 1.5} width="3" height="3" fill="#ffffff" />
+          <rect x={grid.cx - 1.5} y={grid.cy - 1.5} width="3" height="3" fill="#ffffff" />
 
           {/* Pooled Live 3D Scanner Blips */}
           {Array.from({ length: MAX_SCANNER_BLIPS }).map((_, idx) => (
@@ -634,6 +739,107 @@ export const SvgDashboard = () => {
           ))}
         </g>
 
+        {/* 3. "- ELITE -" Metal Nameplate with dark outer border */}
+        <g>
+          <polygon
+            points={`${plateTopLeft},${plate.y} ${plateTopRight},${plate.y} ${plateBotRight},${plate.y + plate.h} ${plateBotLeft},${plate.y + plate.h}`}
+            fill="url(#svgPlate)"
+            stroke="#05070b"
+            strokeWidth="1.8"
+          />
+          <polygon
+            points={`${plateTopLeft + 1.4},${plate.y + 1.2} ${plateTopRight - 1.4},${plate.y + 1.2} ${plateBotRight - 1.4},${plate.y + plate.h - 1.2} ${plateBotLeft + 1.4},${plate.y + plate.h - 1.2}`}
+            fill="none"
+            stroke="#cbd5e1"
+            strokeWidth="0.6"
+            opacity="0.5"
+          />
+          <text
+            x={plate.cx}
+            y={plate.y + plate.h * 0.77}
+            textAnchor="middle"
+            fill="#0b0f17"
+            fontFamily="var(--app-font, monospace)"
+            fontWeight="bold"
+            fontSize={Math.max(8, plate.h * 0.77)}
+            letterSpacing="1"
+          >
+            - ELITE -
+          </text>
+        </g>
+
+        {/* 4. Top-layer indicators: ECM, Safe, Compass ALWAYS render on top */}
+        {/* E.C.M. Annunciator */}
+        <g transform={`translate(${ecm.x}, ${ecm.y})`}>
+          <rect
+            ref={ecmBoxRef}
+            x="0"
+            y="0"
+            width={ecm.size}
+            height={ecm.size}
+            rx="3"
+            fill="#0e131a"
+            stroke="#2a3444"
+            strokeWidth="1.4"
+          />
+          <text
+            ref={ecmTextRef}
+            x={ecm.size / 2}
+            y={ecm.size * 0.785}
+            textAnchor="middle"
+            fill="#283344"
+            fontFamily="var(--app-font, monospace)"
+            fontWeight="bold"
+            fontSize={ecm.size * 0.82}
+          >
+            E
+          </text>
+        </g>
+
+        {/* Condition / Safe Annunciator (true circle compensated for SVG aspect) */}
+        <g transform={`translate(${safe.cx}, ${safe.cy}) scale(${scaleXStr}, 1)`}>
+          <circle cx="0" cy="0" r={safe.r} fill="#141a24" stroke="#475569" strokeWidth="1.2" />
+          <circle ref={condRingRef} cx="0" cy="0" r={safe.r * 0.793} fill="#090d14" stroke="#38bdf8" strokeWidth="1.4" />
+          <circle ref={condLampRef} cx="0" cy="0" r={safe.r * 0.655} fill="#112a36" />
+          {/* Specular glass glint */}
+          <ellipse cx={-safe.r * 0.21} cy={-safe.r * 0.26} rx={safe.r * 0.22} ry={safe.r * 0.12} fill="#ffffff" opacity="0.25" transform={`rotate(-25 ${-safe.r * 0.21} ${-safe.r * 0.26})`} />
+          <text
+            ref={safeTextRef}
+            x="0"
+            y={safe.r * 0.41}
+            textAnchor="middle"
+            fill="#e0f7ff"
+            fontFamily="var(--app-font, monospace)"
+            fontWeight="bold"
+            fontSize={safe.r * 1.24}
+            filter="url(#svgGlow)"
+          >
+            S
+          </text>
+        </g>
+
+        {/* Compass (true circle compensated for SVG aspect) */}
+        <g transform={`translate(${compass.cx}, ${compass.cy}) scale(${scaleXStr}, 1) translate(${-compass.cx}, ${-compass.cy})`}>
+          <circle cx={compass.cx} cy={compass.cy} r={compass.r + 3} fill="#18202c" stroke="#4b5a70" strokeWidth="1.1" />
+          <circle cx={compass.cx} cy={compass.cy} r={compass.r} fill="url(#svgCompassWell)" stroke="#2563eb" strokeWidth="1.9" />
+          {/* Rim sheen */}
+          <path
+            d={`M ${compass.cx - compass.r * 0.72} ${compass.cy - compass.r * 0.69} A ${compass.r} ${compass.r} 0 0 1 ${compass.cx + compass.r * 0.15} ${compass.cy - compass.r * 0.99}`}
+            fill="none"
+            stroke="#93c5fd"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          {/* Crosshairs */}
+          <line x1={compass.cx - compass.r + 3} y1={compass.cy} x2={compass.cx + compass.r - 3} y2={compass.cy} stroke="#38bdf8" strokeWidth="1.3" strokeDasharray="2.2 2.4" shapeRendering="crispEdges" opacity="0.75" />
+          <line x1={compass.cx} y1={compass.cy - compass.r + 3} x2={compass.cx} y2={compass.cy + compass.r - 3} stroke="#38bdf8" strokeWidth="1.3" strokeDasharray="2.2 2.4" shapeRendering="crispEdges" opacity="0.75" />
+          <circle cx={compass.cx} cy={compass.cy} r={compass.r * 0.45} fill="none" stroke="#1d4ed8" strokeWidth="0.9" opacity="0.6" />
+          {/* Live Compass Target Dot */}
+          <circle ref={compassGlowRef} cx={compass.cx} cy={compass.cy} r="6.5" fill="#2bff66" opacity="0" />
+          <circle ref={compassDotRef} cx={compass.cx} cy={compass.cy} r="3.2" fill="#2bff66" opacity="0" />
+        </g>
+
         {/* ================= RIGHT INSTRUMENT BAY (Maximized Edge-to-Edge) ================= */}
         <rect x="411" y="1" width="100" height="158" rx="2" fill="#232c3b" stroke="#4b5a70" strokeWidth="1.1" />
 
@@ -654,11 +860,12 @@ export const SvgDashboard = () => {
               />
             )}
             <path
-              d={`M${R_BAR_X} ${row.barY + R_BAR_H + 2.2} h${R_BAR_W} M${R_BAR_X} ${row.barY + R_BAR_H + 2.2} v-2.2 M${R_BAR_X + R_BAR_W / 2} ${row.barY + R_BAR_H + 2.2} v-2.8 M${R_BAR_X + R_BAR_W} ${row.barY + R_BAR_H + 2.2} v-2.2`}
+              d={`M${R_BAR_X} ${row.barY + R_BAR_H + 2.2} h${R_BAR_W} M${R_BAR_X} ${row.barY + R_BAR_H + 2.2} v-2.8 M${R_BAR_X + R_BAR_W / 2} ${row.barY + R_BAR_H + 2.2} v-3.6 M${R_BAR_X + R_BAR_W} ${row.barY + R_BAR_H + 2.2} v-2.8`}
               stroke="#22c55e"
-              strokeWidth="0.8"
+              strokeWidth="1.6"
               fill="none"
-              opacity="0.8"
+              shapeRendering="crispEdges"
+              opacity="0.95"
             />
             <text
               x={495.25}

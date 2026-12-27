@@ -1,4 +1,16 @@
-import { UniverseObject, ShipType, FlightState, Matrix3, FLG_DEAD, Vector3, Screen, PlanetData, GalaxySeed } from '../types';
+import {
+  UniverseObject,
+  ShipType,
+  FlightState,
+  Matrix3,
+  FLG_DEAD,
+  FLG_CLOAKED,
+  FLG_FIRING,
+  Vector3,
+  Screen,
+  PlanetData,
+  GalaxySeed,
+} from '../types';
 import { tidy_matrix, create_init_matrix, clone_matrix, unit_vector } from './vector';
 import { SHIP_DATA } from '../data/shipData';
 import { calc_distance, waggle_galaxy } from './planet';
@@ -491,4 +503,154 @@ export function should_tick_hyperspace_countdown(
 export function get_hyperspace_start_countdown(isGalactic: boolean, mode: number): number {
   if (mode === HYPER_COUNTDOWN_MODE_INSTANT) return 0;
   return isGalactic ? GALACTIC_HYPER_COUNTDOWN_TICKS : HYPER_COUNTDOWN_TICKS;
+}
+
+export const SCANNER_RANGE_X = 55 * 256;    // 14,080 units (classic space.c:713 horizontal width)
+export const SCANNER_RANGE_Z = 112 * 256;   // 28,672 units (classic space.c:709,712 |z/4| <= 28)
+export const SCANNER_RIM_FACTOR = 0.92;     // Keep rim-clamped blips cleanly inside the scanner bezel
+
+export interface ScannerBounds {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+}
+
+export interface ScannerBlipProjection {
+  screenX: number;
+  screenZ: number;
+  screenH: number;
+  outOfRange: boolean;
+  isMassLocking: boolean;
+}
+
+export function isMassLockingType(type: ShipType): boolean {
+  return (
+    type > 0 &&
+    type !== ShipType.ASTEROID &&
+    type !== ShipType.CARGO &&
+    type !== ShipType.ALLOY &&
+    type !== ShipType.ROCK &&
+    type !== ShipType.BOULDER &&
+    type !== ShipType.ESCAPE_CAPSULE
+  );
+}
+
+/**
+ * Shared 3D scanner projection (ported from space.c:update_scanner).
+ * - Matches classic x/256, -z/1024, -y/512 scale up to +-14,080 (X) and +-28,672 (Z).
+ * - Reveals FLG_CLOAKED ships briefly while FLG_FIRING (matching target lock).
+ * - Clamps any live object still inside LOCAL_BUBBLE_RADIUS (57,344) onto the scanner
+ *   rim (`outOfRange: true`) so mass-locking ships are never invisible on radar.
+ */
+export function projectScannerBlip(
+  obj: UniverseObject,
+  bounds: ScannerBounds
+): ScannerBlipProjection | null {
+  if (obj.type <= 0 || (obj.flags & FLG_DEAD)) return null;
+  if ((obj.flags & FLG_CLOAKED) && !(obj.flags & FLG_FIRING)) return null;
+
+  const { cx, cy, rx, ry } = bounds;
+  const dist = Math.hypot(obj.location.x, obj.location.y, obj.location.z);
+  const isMassLocking = isMassLockingType(obj.type) && dist <= LOCAL_BUBBLE_RADIUS;
+
+  let dx = (obj.location.x / SCANNER_RANGE_X) * rx;
+  let dz = (-obj.location.z / SCANNER_RANGE_Z) * ry;
+  const ellNorm = Math.hypot(dx / rx, dz / ry);
+
+  let outOfRange = false;
+  if (ellNorm > SCANNER_RIM_FACTOR) {
+    if (dist > LOCAL_BUBBLE_RADIUS) return null;
+    const scale = SCANNER_RIM_FACTOR / ellNorm;
+    dx *= scale;
+    dz *= scale;
+    outOfRange = true;
+  }
+
+  const screenX = cx + dx;
+  const screenZ = cy + dz;
+
+  let yOffset: number;
+  if (outOfRange) {
+    const dirY = dist > 0 ? obj.location.y / dist : 0;
+    yOffset = -dirY * 8 * (ry / 44);
+  } else {
+    yOffset = -(obj.location.y / 256) * 0.5 * (ry / 44);
+  }
+
+  const chord = ry * Math.sqrt(Math.max(0, 1 - (dx / rx) * (dx / rx))) * 0.94;
+  const screenH = Math.max(cy - chord, Math.min(cy + chord, screenZ + yOffset));
+
+  return {
+    screenX,
+    screenZ,
+    screenH,
+    outOfRange,
+    isMassLocking,
+  };
+}
+
+export const HUD_MESSAGE_MAX_LINE_CHARS = 22;
+
+/**
+ * Formats red HUD alert banners so long messages wrap onto two balanced lines
+ * instead of stranding a lone orphan word on the second line.
+ */
+export function formatHudMessage(raw: string, maxCharsPerLine = HUD_MESSAGE_MAX_LINE_CHARS): string {
+  const normalized = raw.trim();
+  if (!normalized) return '';
+
+  if (normalized.includes('\n')) {
+    return normalized
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  if (normalized.length <= maxCharsPerLine) return normalized;
+
+  // Prefer natural clause separators (' — ', ' - ', ': ', ' | ') when reasonably balanced
+  const separators = [' — ', ' - ', ': ', ' | '];
+  for (const sep of separators) {
+    const idx = normalized.indexOf(sep);
+    if (idx !== -1) {
+      const left = normalized.slice(0, idx).trim();
+      const right = normalized.slice(idx + sep.length).trim();
+      if (left.length >= 4 && right.length >= 4 && left.length <= maxCharsPerLine + 4 && right.length <= maxCharsPerLine + 4) {
+        return `${left}\n${right}`;
+      }
+    }
+  }
+
+  // Fallback: split at the word boundary closest to the character midpoint
+  const words = normalized.split(/\s+/);
+  if (words.length <= 1) return normalized;
+
+  const target = normalized.length / 2;
+  let bestSplit = 1;
+  let bestDiff = Infinity;
+  let running = 0;
+
+  for (let i = 0; i < words.length - 1; i++) {
+    running += words[i].length + (i > 0 ? 1 : 0);
+    const diff = Math.abs(running - target);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSplit = i + 1;
+    }
+  }
+
+  return `${words.slice(0, bestSplit).join(' ')}\n${words.slice(bestSplit).join(' ')}`;
+}
+
+/**
+ * Pure frame-pacing gate shared by WebGL2 SpaceView and dashboard render loops.
+ * Uses a 1ms tolerance so 60Hz monitors don't miss alternate frames when capped at 60 FPS.
+ */
+export function shouldRenderFrame(nowMs: number, lastFrameMs: number, fpsLimit: number): boolean {
+  if (lastFrameMs <= 0) return true;
+  if (!Number.isFinite(fpsLimit) || fpsLimit <= 0) return true;
+  const minIntervalMs = 1000 / fpsLimit;
+  return nowMs - lastFrameMs >= minIntervalMs - 1;
 }

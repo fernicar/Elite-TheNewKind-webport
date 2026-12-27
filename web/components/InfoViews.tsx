@@ -16,7 +16,7 @@ import {
   formatBinding,
   normalizeKeyEvent,
 } from '../utils/controls';
-import { FONT_STYLE_LABELS, HYPER_COUNTDOWN_LABELS, SCANLINE_LABELS } from '../utils/storage';
+import { FONT_STYLE_LABELS, FPS_LIMIT_LABELS, HITBOX_MODE_LABELS, HYPER_COUNTDOWN_LABELS, SCANLINE_LABELS } from '../utils/storage';
 import {
   getInferredRuleBook,
   getLiveConstantsGroups,
@@ -26,7 +26,21 @@ import {
 
 // --- Commander Status Screen ---
 export const CommanderStatusView = () => {
-  const { commander, dockedPlanet, hyperspacePlanet, witchspace } = useGame();
+  const { commander, dockedPlanet, hyperspacePlanet, witchspace, renameCommander } = useGame();
+  const [showRename, setShowRename] = useState(false);
+  const [nameInput, setNameInput] = useState(commander.name);
+
+  const openRename = () => {
+    setNameInput(commander.name);
+    setShowRename(true);
+  };
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (renameCommander(nameInput)) {
+      setShowRename(false);
+    }
+  };
   
   const getLaserName = (type: LaserType) => {
       switch(type) {
@@ -39,8 +53,56 @@ export const CommanderStatusView = () => {
   };
 
   return (
-    <div className="w-full h-full font-mono text-green-500 uppercase overflow-y-auto text-[24px] leading-none">
-      <h2 className="text-center text-yellow-400 border-b border-green-700">COMMANDER {commander.name}</h2>
+    <div className="relative w-full h-full font-mono text-green-500 uppercase overflow-y-auto text-[24px] leading-none">
+      <div className="flex justify-center items-center gap-2.5 border-b border-green-700 px-2 py-[1px]">
+        <h2 className="text-center text-yellow-400">COMMANDER {commander.name}</h2>
+        <button
+          type="button"
+          data-testid="rename_commander_button"
+          onClick={openRename}
+          className="bg-green-900 text-white border border-green-500 hover:bg-green-700 uppercase px-2 text-[19px] leading-none"
+        >
+          Name
+        </button>
+      </div>
+
+      {showRename && (
+        <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black border border-green-500 shadow-2xl z-20 w-64">
+          <form onSubmit={handleRenameSubmit} className="flex flex-col gap-[1px]">
+            <label className="text-green-500 text-center border-b border-green-700">COMMANDER NAME?</label>
+            <input
+              type="text"
+              maxLength={31}
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setShowRename(false);
+                }
+              }}
+              className="bg-green-900 text-white border-b border-green-600 font-mono uppercase outline-none focus:border-green-400 w-full text-center"
+              autoFocus
+            />
+            <div className="text-[14px] text-green-400/80 text-center py-[1px]">A-Z, 0-9 (MAX 31)</div>
+            <div className="flex justify-between">
+              <button
+                type="button"
+                onClick={() => setShowRename(false)}
+                className="text-red-500 hover:text-red-400 uppercase w-1/2 border-r border-green-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="text-green-400 hover:text-green-300 uppercase font-bold w-1/2"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       
       <div className="grid grid-cols-[3fr_2fr] gap-x-[1px]">
         <div className="text-right">Present System:</div>
@@ -538,8 +600,11 @@ export const OptionsView = () => {
     debrisKillScore,
     showKillScorePopups,
     hyperCountdown,
+    classicHitbox,
+    fpsLimit,
   } = settings;
   const [selectedRow, setSelectedRow] = useState(0);
+  const rowRefs = React.useRef<(HTMLDivElement | null)[]>([]);
 
   const graphicsOpts = ["Solid", "Wireframe"];
   const antiAliasOpts = ["Off", "On"];
@@ -556,8 +621,10 @@ export const OptionsView = () => {
   const witchspaceAlertOpts = ["On", "Hidden"];
   const killPopupOpts = ["Off", "On"];
   const hyperCountdownOpts = HYPER_COUNTDOWN_LABELS;
+  const hitboxModeOpts = HITBOX_MODE_LABELS;
+  const fpsLimitOpts = FPS_LIMIT_LABELS;
 
-  const numSettings = 19;
+  const numSettings = 21;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
@@ -569,51 +636,78 @@ export const OptionsView = () => {
   const decreaseDebrisPts = () => updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
 
   React.useEffect(() => {
+    const el = rowRefs.current[selectedRow];
+    if (el) {
+      el.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    }
+  }, [selectedRow]);
+
+  React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowUp') setSelectedRow(prev => Math.max(0, prev - 1));
-      if (e.key === 'ArrowDown') setSelectedRow(prev => Math.min(numSettings - 1, prev + 1));
-      
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.max(0, prev - 1));
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedRow(prev => Math.min(numSettings - 1, prev + 1));
+      }
+
       if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === '+' || e.key === '=') {
-          if (selectedRow === 0 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ graphics: (graphics + 1) % graphicsOpts.length });
-          if (selectedRow === 1 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length });
-          if (selectedRow === 2 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length });
-          if (selectedRow === 3 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length });
-          if (selectedRow === 4 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length });
-          if (selectedRow === 5 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ galacticHeatMap: !galacticHeatMap });
-          if (selectedRow === 6 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length });
-          if (selectedRow === 7 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showJumpHistory: !showJumpHistory });
-          if (selectedRow === 8 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ svgDashboard: !svgDashboard });
-          if (selectedRow === 9) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
-          if (selectedRow === 10) updateSettings({ sfxVolume: Math.min(100, sfxVolume + 10) });
-          if (selectedRow === 11 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
-          if (selectedRow === 12 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
-          if (selectedRow === 13 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
-          if (selectedRow === 14 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
-          if (selectedRow === 15) updateSettings({ combatKillScore: Math.min(10, combatKillScore + 1) });
-          if (selectedRow === 16) updateSettings({ debrisKillScore: Math.min(10, debrisKillScore + 1) });
-          if (selectedRow === 17 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showKillScorePopups: !showKillScorePopups });
-          if (selectedRow === 18 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length });
+        const isCycle = e.key === 'ArrowRight' || e.key === 'Enter';
+        // GRAPHICS & DISPLAY (0-5)
+        if (selectedRow === 0 && isCycle) updateSettings({ graphics: (graphics + 1) % graphicsOpts.length });
+        if (selectedRow === 1 && isCycle) updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length });
+        if (selectedRow === 2 && isCycle) updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length });
+        if (selectedRow === 3 && isCycle) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
+        if (selectedRow === 4 && isCycle) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
+        if (selectedRow === 5 && isCycle) updateSettings({ fpsLimit: (fpsLimit + 1) % fpsLimitOpts.length });
+        // GAMEPLAY & COMBAT (6-11)
+        if (selectedRow === 6 && isCycle) updateSettings({ classicHitbox: !classicHitbox });
+        if (selectedRow === 7 && isCycle) updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length });
+        if (selectedRow === 8 && isCycle) updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length });
+        if (selectedRow === 9) updateSettings({ combatKillScore: Math.min(10, combatKillScore + 1) });
+        if (selectedRow === 10) updateSettings({ debrisKillScore: Math.min(10, debrisKillScore + 1) });
+        if (selectedRow === 11 && isCycle) updateSettings({ showKillScorePopups: !showKillScorePopups });
+        // CHARTS & HUD (12-18)
+        if (selectedRow === 12 && isCycle) updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length });
+        if (selectedRow === 13 && isCycle) updateSettings({ galacticHeatMap: !galacticHeatMap });
+        if (selectedRow === 14 && isCycle) updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length });
+        if (selectedRow === 15 && isCycle) updateSettings({ showJumpHistory: !showJumpHistory });
+        if (selectedRow === 16 && isCycle) updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
+        if (selectedRow === 17 && isCycle) updateSettings({ svgDashboard: !svgDashboard });
+        if (selectedRow === 18 && isCycle) updateSettings({ touchControls: !touchControls });
+        // AUDIO (19-20)
+        if (selectedRow === 19) updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
+        if (selectedRow === 20) updateSettings({ sfxVolume: Math.min(100, sfxVolume + 10) });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
-          if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
-          if (selectedRow === 1 && e.key === 'ArrowLeft') updateSettings({ antiAlias: (antiAlias - 1 + antiAliasOpts.length) % antiAliasOpts.length });
-          if (selectedRow === 2 && e.key === 'ArrowLeft') updateSettings({ planetStyle: (planetStyle - 1 + planetStyleOpts.length) % planetStyleOpts.length });
-          if (selectedRow === 3 && e.key === 'ArrowLeft') updateSettings({ planetDesc: (planetDesc - 1 + planetDescOpts.length) % planetDescOpts.length });
-          if (selectedRow === 4 && e.key === 'ArrowLeft') updateSettings({ instantDock: (instantDock - 1 + instantDockOpts.length) % instantDockOpts.length });
-          if (selectedRow === 5 && e.key === 'ArrowLeft') updateSettings({ galacticHeatMap: !galacticHeatMap });
-          if (selectedRow === 6 && e.key === 'ArrowLeft') updateSettings({ heatMapInfo: (heatMapInfo - 1 + heatMapInfoOpts.length) % heatMapInfoOpts.length });
-          if (selectedRow === 7 && e.key === 'ArrowLeft') updateSettings({ showJumpHistory: !showJumpHistory });
-          if (selectedRow === 8 && e.key === 'ArrowLeft') updateSettings({ svgDashboard: !svgDashboard });
-          if (selectedRow === 9) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
-          if (selectedRow === 10) updateSettings({ sfxVolume: Math.max(0, sfxVolume - 10) });
-          if (selectedRow === 11 && e.key === 'ArrowLeft') updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
-          if (selectedRow === 12 && e.key === 'ArrowLeft') updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
-          if (selectedRow === 13 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
-          if (selectedRow === 14 && e.key === 'ArrowLeft') updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
-          if (selectedRow === 15) updateSettings({ combatKillScore: Math.max(0, combatKillScore - 1) });
-          if (selectedRow === 16) updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
-          if (selectedRow === 17 && e.key === 'ArrowLeft') updateSettings({ showKillScorePopups: !showKillScorePopups });
-          if (selectedRow === 18 && e.key === 'ArrowLeft') updateSettings({ hyperCountdown: (hyperCountdown - 1 + hyperCountdownOpts.length) % hyperCountdownOpts.length });
+        const isLeft = e.key === 'ArrowLeft';
+        // GRAPHICS & DISPLAY (0-5)
+        if (selectedRow === 0 && isLeft) updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
+        if (selectedRow === 1 && isLeft) updateSettings({ antiAlias: (antiAlias - 1 + antiAliasOpts.length) % antiAliasOpts.length });
+        if (selectedRow === 2 && isLeft) updateSettings({ planetStyle: (planetStyle - 1 + planetStyleOpts.length) % planetStyleOpts.length });
+        if (selectedRow === 3 && isLeft) updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
+        if (selectedRow === 4 && isLeft) updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
+        if (selectedRow === 5 && isLeft) updateSettings({ fpsLimit: (fpsLimit - 1 + fpsLimitOpts.length) % fpsLimitOpts.length });
+        // GAMEPLAY & COMBAT (6-11)
+        if (selectedRow === 6 && isLeft) updateSettings({ classicHitbox: !classicHitbox });
+        if (selectedRow === 7 && isLeft) updateSettings({ hyperCountdown: (hyperCountdown - 1 + hyperCountdownOpts.length) % hyperCountdownOpts.length });
+        if (selectedRow === 8 && isLeft) updateSettings({ instantDock: (instantDock - 1 + instantDockOpts.length) % instantDockOpts.length });
+        if (selectedRow === 9) updateSettings({ combatKillScore: Math.max(0, combatKillScore - 1) });
+        if (selectedRow === 10) updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
+        if (selectedRow === 11 && isLeft) updateSettings({ showKillScorePopups: !showKillScorePopups });
+        // CHARTS & HUD (12-18)
+        if (selectedRow === 12 && isLeft) updateSettings({ planetDesc: (planetDesc - 1 + planetDescOpts.length) % planetDescOpts.length });
+        if (selectedRow === 13 && isLeft) updateSettings({ galacticHeatMap: !galacticHeatMap });
+        if (selectedRow === 14 && isLeft) updateSettings({ heatMapInfo: (heatMapInfo - 1 + heatMapInfoOpts.length) % heatMapInfoOpts.length });
+        if (selectedRow === 15 && isLeft) updateSettings({ showJumpHistory: !showJumpHistory });
+        if (selectedRow === 16 && isLeft) updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
+        if (selectedRow === 17 && isLeft) updateSettings({ svgDashboard: !svgDashboard });
+        if (selectedRow === 18 && isLeft) updateSettings({ touchControls: !touchControls });
+        // AUDIO (19-20)
+        if (selectedRow === 19) updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
+        if (selectedRow === 20) updateSettings({ sfxVolume: Math.max(0, sfxVolume - 10) });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -639,6 +733,8 @@ export const OptionsView = () => {
     debrisKillScore,
     showKillScorePopups,
     hyperCountdown,
+    classicHitbox,
+    fpsLimit,
     updateSettings,
     graphicsOpts.length,
     antiAliasOpts.length,
@@ -649,180 +745,212 @@ export const OptionsView = () => {
     fontStyleOpts.length,
     scanlinesOpts.length,
     hyperCountdownOpts.length,
+    fpsLimitOpts.length,
   ]);
+
+  const rowClass = (idx: number) =>
+    `flex justify-center items-center gap-2 cursor-pointer px-1 text-center ${selectedRow === idx ? 'bg-red-900 text-white' : 'hover:text-white'}`;
+
+  const renderSectionHeader = (title: string, isFirst = false) => (
+    <div
+      className={`text-yellow-300 font-bold text-[22px] leading-[24px] tracking-wide text-center bg-zinc-950 border-b border-green-900 px-1 py-[3px] ${
+        isFirst ? '' : 'mt-1 border-t border-green-800'
+      }`}
+    >
+      {title}
+    </div>
+  );
 
   return (
     <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col items-center text-[24px] leading-none">
       <h2 className="text-center text-yellow-400 border-b border-green-700 w-full shrink-0">
         GAME SETTINGS
       </h2>
-      
-      <div className="flex flex-col w-full px-2 flex-1 overflow-y-auto text-[22px] leading-none">
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 0 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(0); updateSettings({ graphics: (graphics + 1) % graphicsOpts.length }); }}>
-            <span>Graphics:</span>
-            <span>{graphicsOpts[graphics]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 1 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(1); updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length }); }}>
-            <span>Anti Alias:</span>
-            <span>{antiAliasOpts[antiAlias]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 2 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(2); updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length }); }}>
-            <span>Planet Style:</span>
-            <span>{planetStyleOpts[planetStyle]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 3 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(3); updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length }); }}>
-            <span>Planet Desc.:</span>
-            <span>{planetDescOpts[planetDesc]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 4 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(4); updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length }); }}>
-            <span>Instant Dock:</span>
-            <span>{instantDockOpts[instantDock]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 5 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(5); updateSettings({ galacticHeatMap: !galacticHeatMap }); }}>
-            <span>Galactic Heat Map:</span>
-            <span>{galacticHeatMapOpts[galacticHeatMap ? 1 : 0]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 6 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(6); updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length }); }}>
-            <span>Heat Map Info:</span>
-            <span>{heatMapInfoOpts[heatMapInfo]}</span>
-        </div>
-        
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 7 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(7); updateSettings({ showJumpHistory: !showJumpHistory }); }}>
-            <span>Jump History:</span>
-            <span>{showJumpHistoryOpts[showJumpHistory ? 1 : 0]}</span>
+
+      <div className="flex flex-col w-full px-1 pb-1 flex-1 min-h-0 overflow-y-auto text-[21px] leading-[25px]">
+        {renderSectionHeader('GRAPHICS & DISPLAY', true)}
+
+        <div ref={(el) => { rowRefs.current[0] = el; }} className={rowClass(0)} onClick={() => { setSelectedRow(0); updateSettings({ graphics: (graphics + 1) % graphicsOpts.length }); }}>
+          <span>Graphics:</span>
+          <span>{graphicsOpts[graphics]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 8 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(8); updateSettings({ svgDashboard: !svgDashboard }); }}>
-            <span>SVG Dashboard:</span>
-            <span>{svgDashboardOpts[svgDashboard ? 1 : 0]}</span>
+        <div ref={(el) => { rowRefs.current[1] = el; }} className={rowClass(1)} onClick={() => { setSelectedRow(1); updateSettings({ antiAlias: (antiAlias + 1) % antiAliasOpts.length }); }}>
+          <span>Anti Alias:</span>
+          <span>{antiAliasOpts[antiAlias]}</span>
         </div>
 
-        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 9 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(9)}>
-            <span>BGM VOL:</span>
-            <span className="flex items-center gap-2 select-none">
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(9); increaseBgmVol(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Increase BGM volume"
-                >
-                    +
-                </button>
-                <span className="inline-block w-[3ch] text-center">{bgmVolume}</span>
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(9); decreaseBgmVol(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Decrease BGM volume"
-                >
-                    -
-                </button>
-            </span>
+        <div ref={(el) => { rowRefs.current[2] = el; }} className={rowClass(2)} onClick={() => { setSelectedRow(2); updateSettings({ planetStyle: (planetStyle + 1) % planetStyleOpts.length }); }}>
+          <span>Planet Style:</span>
+          <span>{planetStyleOpts[planetStyle]}</span>
         </div>
 
-        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 10 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(10)}>
-            <span>SFX VOL:</span>
-            <span className="flex items-center gap-2 select-none">
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(10); increaseSfxVol(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Increase SFX volume"
-                >
-                    +
-                </button>
-                <span className="inline-block w-[3ch] text-center">{sfxVolume}</span>
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(10); decreaseSfxVol(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Decrease SFX volume"
-                >
-                    -
-                </button>
-            </span>
+        <div ref={(el) => { rowRefs.current[3] = el; }} className={rowClass(3)} onClick={() => { setSelectedRow(3); updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length }); }}>
+          <span>Font:</span>
+          <span>{fontStyleOpts[fontStyle] ?? fontStyleOpts[0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 11 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(11); updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length }); }}>
-            <span>Font:</span>
-            <span>{fontStyleOpts[fontStyle] ?? fontStyleOpts[0]}</span>
+        <div ref={(el) => { rowRefs.current[4] = el; }} className={rowClass(4)} onClick={() => { setSelectedRow(4); updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length }); }}>
+          <span>Scanlines:</span>
+          <span>{scanlinesOpts[scanlines] ?? scanlinesOpts[0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 12 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(12); updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length }); }}>
-            <span>Scanlines:</span>
-            <span>{scanlinesOpts[scanlines] ?? scanlinesOpts[0]}</span>
+        <div ref={(el) => { rowRefs.current[5] = el; }} className={rowClass(5)} onClick={() => { setSelectedRow(5); updateSettings({ fpsLimit: (fpsLimit + 1) % fpsLimitOpts.length }); }}>
+          <span>FPS Limit:</span>
+          <span>{fpsLimitOpts[fpsLimit] ?? fpsLimitOpts[0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 13 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(13); updateSettings({ touchControls: !touchControls }); }}>
-            <span>Touch Controls:</span>
-            <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
+        {renderSectionHeader('GAMEPLAY & COMBAT')}
+
+        <div ref={(el) => { rowRefs.current[6] = el; }} className={rowClass(6)} onClick={() => { setSelectedRow(6); updateSettings({ classicHitbox: !classicHitbox }); }}>
+          <span>Laser Hitbox:</span>
+          <span>{hitboxModeOpts[classicHitbox ? 1 : 0]}</span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 14 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(14); updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning }); }}>
-            <span>Witchspace Alert:</span>
-            <span>{witchspaceAlertOpts[hideWitchspaceWarning ? 1 : 0]}</span>
+        <div ref={(el) => { rowRefs.current[7] = el; }} className={rowClass(7)} onClick={() => { setSelectedRow(7); updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length }); }}>
+          <span>Hyper Countdown:</span>
+          <span>{hyperCountdownOpts[hyperCountdown] ?? hyperCountdownOpts[1]}</span>
         </div>
 
-        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 15 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(15)}>
-            <span>Combat Kill Pts:</span>
-            <span className="flex items-center gap-2 select-none">
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(15); increaseCombatPts(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Increase combat kill points"
-                >
-                    +
-                </button>
-                <span className="inline-block w-[3ch] text-center">+{combatKillScore}</span>
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(15); decreaseCombatPts(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Decrease combat kill points"
-                >
-                    -
-                </button>
-            </span>
+        <div ref={(el) => { rowRefs.current[8] = el; }} className={rowClass(8)} onClick={() => { setSelectedRow(8); updateSettings({ instantDock: (instantDock + 1) % instantDockOpts.length }); }}>
+          <span>Instant Dock:</span>
+          <span>{instantDockOpts[instantDock]}</span>
         </div>
 
-        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 16 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(16)}>
-            <span>Debris Kill Pts:</span>
-            <span className="flex items-center gap-2 select-none">
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(16); increaseDebrisPts(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Increase debris kill points"
-                >
-                    +
-                </button>
-                <span className="inline-block w-[3ch] text-center">+{debrisKillScore}</span>
-                <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedRow(16); decreaseDebrisPts(); }}
-                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
-                    aria-label="Decrease debris kill points"
-                >
-                    -
-                </button>
-            </span>
+        <div ref={(el) => { rowRefs.current[9] = el; }} className={rowClass(9)} onClick={() => setSelectedRow(9)}>
+          <span>Combat Kill Pts:</span>
+          <span className="flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(9); increaseCombatPts(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Increase combat kill points"
+            >
+              +
+            </button>
+            <span className="inline-block w-[3ch] text-center">+{combatKillScore}</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(9); decreaseCombatPts(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Decrease combat kill points"
+            >
+              -
+            </button>
+          </span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 17 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(17); updateSettings({ showKillScorePopups: !showKillScorePopups }); }}>
-            <span>Kill +Score Popup:</span>
-            <span>{killPopupOpts[showKillScorePopups ? 1 : 0]}</span>
+        <div ref={(el) => { rowRefs.current[10] = el; }} className={rowClass(10)} onClick={() => setSelectedRow(10)}>
+          <span>Debris Kill Pts:</span>
+          <span className="flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(10); increaseDebrisPts(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Increase debris kill points"
+            >
+              +
+            </button>
+            <span className="inline-block w-[3ch] text-center">+{debrisKillScore}</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(10); decreaseDebrisPts(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Decrease debris kill points"
+            >
+              -
+            </button>
+          </span>
         </div>
 
-        <div className={`flex justify-between cursor-pointer ${selectedRow === 18 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(18); updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length }); }}>
-            <span>Hyper Countdown:</span>
-            <span>{hyperCountdownOpts[hyperCountdown] ?? hyperCountdownOpts[1]}</span>
+        <div ref={(el) => { rowRefs.current[11] = el; }} className={rowClass(11)} onClick={() => { setSelectedRow(11); updateSettings({ showKillScorePopups: !showKillScorePopups }); }}>
+          <span>Kill +Score Popup:</span>
+          <span>{killPopupOpts[showKillScorePopups ? 1 : 0]}</span>
+        </div>
+
+        {renderSectionHeader('CHARTS & HUD')}
+
+        <div ref={(el) => { rowRefs.current[12] = el; }} className={rowClass(12)} onClick={() => { setSelectedRow(12); updateSettings({ planetDesc: (planetDesc + 1) % planetDescOpts.length }); }}>
+          <span>Planet Desc.:</span>
+          <span>{planetDescOpts[planetDesc]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[13] = el; }} className={rowClass(13)} onClick={() => { setSelectedRow(13); updateSettings({ galacticHeatMap: !galacticHeatMap }); }}>
+          <span>Galactic Heat Map:</span>
+          <span>{galacticHeatMapOpts[galacticHeatMap ? 1 : 0]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[14] = el; }} className={rowClass(14)} onClick={() => { setSelectedRow(14); updateSettings({ heatMapInfo: (heatMapInfo + 1) % heatMapInfoOpts.length }); }}>
+          <span>Heat Map Info:</span>
+          <span>{heatMapInfoOpts[heatMapInfo]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[15] = el; }} className={rowClass(15)} onClick={() => { setSelectedRow(15); updateSettings({ showJumpHistory: !showJumpHistory }); }}>
+          <span>Jump History:</span>
+          <span>{showJumpHistoryOpts[showJumpHistory ? 1 : 0]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[16] = el; }} className={rowClass(16)} onClick={() => { setSelectedRow(16); updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning }); }}>
+          <span>Witchspace Alert:</span>
+          <span>{witchspaceAlertOpts[hideWitchspaceWarning ? 1 : 0]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[17] = el; }} className={rowClass(17)} onClick={() => { setSelectedRow(17); updateSettings({ svgDashboard: !svgDashboard }); }}>
+          <span>SVG Dashboard:</span>
+          <span>{svgDashboardOpts[svgDashboard ? 1 : 0]}</span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[18] = el; }} className={rowClass(18)} onClick={() => { setSelectedRow(18); updateSettings({ touchControls: !touchControls }); }}>
+          <span>Touch Controls:</span>
+          <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
+        </div>
+
+        {renderSectionHeader('AUDIO')}
+
+        <div ref={(el) => { rowRefs.current[19] = el; }} className={rowClass(19)} onClick={() => setSelectedRow(19)}>
+          <span>BGM VOL:</span>
+          <span className="flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(19); increaseBgmVol(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Increase BGM volume"
+            >
+              +
+            </button>
+            <span className="inline-block w-[3ch] text-center">{bgmVolume}</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(19); decreaseBgmVol(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Decrease BGM volume"
+            >
+              -
+            </button>
+          </span>
+        </div>
+
+        <div ref={(el) => { rowRefs.current[20] = el; }} className={rowClass(20)} onClick={() => setSelectedRow(20)}>
+          <span>SFX VOL:</span>
+          <span className="flex items-center gap-2 select-none">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(20); increaseSfxVol(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Increase SFX volume"
+            >
+              +
+            </button>
+            <span className="inline-block w-[3ch] text-center">{sfxVolume}</span>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setSelectedRow(20); decreaseSfxVol(); }}
+              className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+              aria-label="Decrease SFX volume"
+            >
+              -
+            </button>
+          </span>
         </div>
       </div>
     </div>
@@ -1009,7 +1137,7 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
   {
     title: 'CENTER INSTRUMENTS',
     items: [
-      { code: 'RADAR', name: '3D SCANNER', badgeColor: 'text-red-400', desc: 'Shows nearby objects around your center dot. Vertical stems show height above/below. Colors: green=station, white=ship/cargo, yellow=hostile, red=missile, magenta=locked target.' },
+      { code: 'RADAR', name: '3D SCANNER', badgeColor: 'text-red-400', desc: 'Shows nearby objects around your center dot (hollow rim blips mark ships beyond normal range still inside the 57,344 mass-lock bubble). Vertical stems show height. Colors: green=station, white=ship/cargo, yellow=hostile, cyan/red=viper, red=missile, magenta=locked target.' },
       { code: 'COMP', name: 'COMPASS', badgeColor: 'text-cyan-400', desc: 'Blue circle top-right of scanner pointing to the Station (or Planet). Green dot=ahead, red dot=behind.' },
       { code: 'S/COND', name: 'STATUS LIGHT', badgeColor: 'text-yellow-400', desc: 'Directly below the blue compass. S=docked/safe, green=clear, flashing yellow=caution, flashing red=danger.' },
       { code: 'E', name: 'E.C.M. ACTIVE', badgeColor: 'text-white', desc: 'Bottom-left of scanner. Flashes while jamming incoming missiles (drains energy).' },
@@ -1078,9 +1206,12 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'AA/WIRE', name: 'RETRO VISUALS', badgeColor: 'text-white', desc: 'Anti-Alias OFF drops to 0.5x chunky pixels. Wireframe renders a white Sun circle and monochrome launch/dock/jump tunnels.' },
       { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline Tech Mono (Share Tech Mono) and System monospace across UI and dashboard labels.' },
       { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
+      { code: 'FPS', name: 'FPS LIMITER', badgeColor: 'text-cyan-400', desc: 'Cap 3D viewport and dashboard rendering to 60, 45, 30, 20, or 15 FPS in F11 Options to reduce phone heat and battery drain. Dashboard loops also pause completely while docked.' },
+      { code: 'HITBOX', name: 'LASER HITBOX MODE', badgeColor: 'text-amber-400', desc: 'Toggle between Generous (1.4x default) and Classic (exact 1.0x swat.c:in_target) in F11 Options under Gameplay & Combat.' },
       { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
       { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, the 10 blue slots are ordered: SAVE, LOAD, REC/STOP, empty, GitHub, SETT, KEYS, DOCS, 3D viewer, and QUIT.' },
-      { code: 'SAVE/LOAD', name: 'JSON GESTURES', badgeColor: 'text-cyan-400', desc: 'Tap SAVE or LOAD for browser save slots. Drag SAVE up (SHRE) to export/share a .json bundle; drag LOAD down (IMPT) to import a .json file.' },
+      { code: 'SAVE/LOAD', name: 'JSON GESTURES', badgeColor: 'text-cyan-400', desc: 'Tap SAVE or LOAD for browser save slots (LOAD restores your most recently saved commander). Drag SAVE up (SHRE) to export/share a .json bundle; drag LOAD down (IMPT) to import a .json file.' },
+      { code: 'NAME', name: 'RENAME COMMANDER', badgeColor: 'text-green-400', desc: 'On Commander Status (F9), tap NAME to rename your commander (up to 31 leading A-Z/0-9 characters, auto-uppercased, matching alg_main.c).' },
       { code: 'REC/STOP', name: 'WEBM RECORDER', badgeColor: 'text-red-400', desc: 'Tap REC to capture gameplay + audio to .webm (drag up for FPS/resolution/source settings). Tap STOP (or use the menu) to finish; video downloads once the ready warning appears.' },
     ],
   },

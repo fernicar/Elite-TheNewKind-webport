@@ -160,7 +160,7 @@ export class WebGL2Renderer {
       alpha: false,
       depth: true,
       stencil: false,
-      powerPreference: 'high-performance',
+      powerPreference: 'default',
       preserveDrawingBuffer: true,
     });
     if (!gl) {

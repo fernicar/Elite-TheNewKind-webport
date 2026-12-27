@@ -152,7 +152,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('alg_main.c', 'handle_flight_keys', 'partial', 'Flight, Jump & Hyperspace', [t('web/App.tsx', 'GameInterface'), t('web/context/GameContext.tsx', 'GameProvider')], 'Maps flight/combat keys + custom strafe/mouse; note original C runs 5 ticks/250ms roll/climb timing vs 20Hz damping', {
     rule: r('Flight Profiles & Input', '20Hz physics loop; supports STRAFE (default), NO STRAFE, and CLASSIC profiles, mouse head-aim reticle, and Battle/Landing mode ([Tab]).'),
   }),
-  gp('alg_main.c', 'set_commander_name', 'missing', 'Commander & Progression', [], 'Commander name cannot currently be renamed in-game during save flow'),
+  gp('alg_main.c', 'set_commander_name', 'matched', 'Commander & Progression', [t('web/utils/storage.ts', 'set_commander_name'), t('web/utils/storage.ts', 'loadLatestCommanderFromDB'), t('web/context/GameContext.tsx', 'renameCommander'), t('web/components/InfoViews.tsx', 'CommanderStatusView')], 'Renames commander via [NAME] modal on Commander Status screen (uppercases up to 31 leading A-Z/0-9 chars, strips path prefix); LOAD retrieves the latest saved commander instead of hardcoded JAMESON', {
+    rule: r('Commander Rename & Save Reload', 'Tap [NAME] on Commander Status (F9) to rename your commander (up to 31 leading A-Z/0-9 characters, auto-uppercased, matching alg_main.c). LOAD automatically restores the most recently saved commander.', 'maxLen = 31, ^[A-Z0-9]+'),
+  }),
   gp('alg_main.c', 'save_commander_screen', 'matched', 'Docked Screens', [t('web/context/GameContext.tsx', 'saveGame'), t('web/App.tsx', 'GameInterface')], '', { ruleScope: 'helper' }),
   gp('alg_main.c', 'load_commander_screen', 'matched', 'Docked Screens', [t('web/context/GameContext.tsx', 'loadGame'), t('web/App.tsx', 'GameInterface')], '', { ruleScope: 'helper' }),
   gp('alg_main.c', 'run_first_intro_screen', 'matched', 'Game Loop & Intros', [t('web/context/GameContext.tsx', 'GameProvider'), t('web/App.tsx', 'MainViewport')], '', { ruleScope: 'helper' }),
@@ -309,7 +311,7 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('space.c', 'move_univ_object', 'partial', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'move_univ_object')], 'Supports extra strafeX/strafeY/yaw and 1.5x AI velocity scale; original C uses ship-frame speed scaling without strafe', {
     rule: r('3D Spin & Flight Physics', 'Throttle 0-40. Ship rotz = +-127 keeps perpetual spin (stations); all other roll/pitch damps by 1/tick to 0. Landing mode damps player roll/climb fast.'),
   }),
-  gp('space.c', 'dock_player', 'partial', 'Docking & Autopilot', [t('web/context/GameContext.tsx', 'dock')], 'Resets ship state & plays break pattern; omits instant auto-clearance of legalStatus decay per trip', {
+  gp('space.c', 'dock_player', 'matched', 'Docking & Autopilot', [t('web/context/GameContext.tsx', 'dock')], 'Matches space.c:208-221 dock_player (resets flight, shields, energy, altitude, cabin temp, and weapons; original C does not decay legal_status on dock)', {
     rule: r('Station Docking Reset', 'Docking restores full shields (255), energy (255), temperatures, clears active ECM & target lock, and resets flight mode to Battle.'),
   }),
   gp('space.c', 'is_docking', 'partial', 'Docking & Autopilot', [t('web/utils/space.ts', 'is_docking_aligned'), t('web/context/GameContext.tsx', 'GameProvider')], 'Matches core alignment dot products, plus optional forgivingLanding in LANDING mode', {
@@ -328,8 +330,8 @@ export const PARITY_MANIFEST = Object.fromEntries([
     rule: r('Shield & Energy Recharge', 'Every 8 ticks: if energy > 127, transfers +1 energy each to Front/Aft shields (max 255). Energy recharges +1 (+2 Extra Energy Unit, +3 Naval Energy Unit) per 8 ticks.', '8-tick cycle, +1/+2/+3 energy'),
   }),
   gp('space.c', 'decrease_energy', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', { ruleScope: 'helper' }),
-  gp('space.c', 'damage_ship', 'partial', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], 'Applies shield/energy damage, but omits equipment damage or cargo loss on unshielded hits', {
-    rule: r('Shield & Hull Damage', 'Hits from ahead (z >= 0) drain Front Shield; behind (z < 0) drain Aft Shield. When a shield hits 0, damage spills to Energy at 50% rate.'),
+  gp('space.c', 'damage_ship', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], 'Matches space.c:408-428 damage_ship (depletes front/aft shields and overflows into energy -> game over; original C has no equipment or cargo loss)', {
+    rule: r('Shield & Hull Damage', 'Hits from ahead (z >= 0) drain Front Shield; behind (z < 0) drain Aft Shield. When a shield hits 0, damage spills to Energy and triggers game over at 0.'),
   }),
   gp('space.c', 'make_station_appear', 'matched', 'AI & Station Launches', [t('web/context/GameContext.tsx', 'GameProvider')], '', {
     rule: r('Station Appearance', 'Approaching within 65792 of a planet spawns its Coriolis (TL <= 9) or Dodec (TL >= 10) station 63000 units planet-side, spinning at rotz = -127.', 'planet.dist < 65792'),
@@ -383,8 +385,8 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('space.c', 'jump_warp', 'matched', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'evaluate_jump_warp'), t('web/utils/space.ts', 'jump_warp'), t('web/context/GameContext.tsx', 'jumpWarp')], 'Matches 57344 ship/station bubble, non-debris filter, 75001 planet/sun lock, min(1024, dist-75000) step, mcount &= 63', {
     rule: r('Drive Jump (J / DJMP)', 'Leaps min(1024, nearest - 75000) forward. Mass-locked if Autopilot, Witchspace, Planet/Sun < 75001, or non-debris ship/station <= 57344. Asteroids, cargo, alloys, rocks, pods & wrecks never mass-lock.', 'planet/sun >= 75001, ship/station > 57344'),
   }),
-  gp('space.c', 'launch_player', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launch'), t('web/utils/space.ts', 'spawn_initial_universe')], 'Spawns planet ahead (+65536), station behind (-320), and applies contraband legalStatus penalty; omits flight_roll=-15 initial spin', {
-    rule: r('Station Launch', 'Launches out the station bay with Planet at +65536 ahead, spinning station -320 behind, speed 12, Battle mode, full shields, and contraband legal check.'),
+  gp('space.c', 'launch_player', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launch'), t('web/utils/space.ts', 'spawn_initial_universe')], 'Matches classic flight_roll = -15 initial spin, planet ahead (+65536), station behind, speed 12, Battle mode, and contraband legalStatus penalty', {
+    rule: r('Station Launch', 'Launches out the station bay with initial spin roll = -15, Planet at +65536 ahead, spinning station behind, speed 12, Battle mode, full shields, and contraband legal check.', 'speed = 12, roll = -15'),
   }),
   gp('space.c', 'engage_docking_computer', 'matched', 'Docking & Autopilot', [t('web/context/GameContext.tsx', 'toggleAutoPilot')], '', { ruleScope: 'helper' }),
 
@@ -393,7 +395,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('swat.c', 'add_new_ship', 'partial', 'AI & Station Launches', [t('web/utils/space.ts', 'create_universe_object'), t('web/utils/swat.ts', 'INITIAL_FLAGS'), t('web/utils/swat.ts', 'launch_enemy')], 'Applies INITIAL_FLAGS (FLG_SLOW, FLG_BOLD, FLG_POLICE, FLG_CLOAKED, FLG_INACTIVE, FLG_ANGRY) via create_other_ship & launch_enemy; omits fixed MAX_UNIV_OBJECTS=20 array cap', {
     rule: r('Ship Initial AI Flags', 'Every ship type spawns with classic INITIAL_FLAGS: Shuttles/Transporters (SLOW+PLANET), Vipers (BOLD+POLICE), Fer-de-Lance (POLICE), Pirates (BOLD+ANGRY), Worms (SLOW+ANGRY).'),
   }),
-  gp('swat.c', 'check_missiles', 'missing', 'Combat & Weapons', [], 'Missile detonation / disarming cleanup helper when target explodes or leaves universe is not ported as a standalone check'),
+  gp('swat.c', 'check_missiles', 'matched', 'Combat & Weapons', [t('web/utils/swat.ts', 'check_missiles'), t('web/utils/swat.ts', 'explode_object'), t('web/context/GameContext.tsx', 'GameProvider')], 'Standalone check_missiles() clears player lock on target loss and marks tracking missiles FLG_DEAD; GameContext also remaps active missile target indices during universe compaction to prevent target drift', {
+    rule: r('Missile Target Loss & Cleanup', 'When a ship explodes or exits the local bubble, check_missiles() disarms your lock (TARGET LOST) and marks any in-flight missiles tracking it as FLG_DEAD. Remaining missiles remap their target index after compaction.'),
+  }),
   gp('swat.c', 'remove_ship', 'matched', 'AI & Station Launches', [t('web/context/GameContext.tsx', 'GameProvider')], '', {
     newkindIncomplete: 'Original C remove_ship zeroes ship_count[] and shifts pointers without clearing stale target locks on non-missile ships',
     ruleScope: 'helper',
@@ -403,8 +407,12 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('swat.c', 'launch_enemy', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'launch_enemy'), t('web/utils/swat.ts', 'INITIAL_FLAGS')], 'Applies INITIAL_FLAGS, spawns along parent rotmat[2] at velocity=32, bravery=113, and applies rotz = Math.trunc(rotz / 2) * 2 so -127 station spin damps to 0 cleanly', {
     rule: r('Station Launch Spin & Exit', 'Ships leaving a Coriolis/Dodec start at velocity 32, bravery 113, along bay axis, and truncate rotz (-127 -> -126) so roll damps cleanly to 0.', 'rotz = trunc(-127/2)*2 = -126'),
   }),
-  gp('swat.c', 'launch_loot', 'partial', 'Trade, Cargo & Scooping', [t('web/utils/swat.ts', 'explode_object')], 'Spawns random 0-3 Cargo/Alloy/Rock on explosion, but ignores SHIP_DATA max_loot table and original rand255() >= 128 check'),
-  gp('swat.c', 'in_target', 'partial', 'Combat & Weapons', [t('web/utils/swat.ts', 'check_target')], 'Uses x^2+y^2 <= size*1.4 across active view (40% more generous than original x^2+y^2 <= size)'),
+  gp('swat.c', 'launch_loot', 'matched', 'Trade, Cargo & Scooping', [t('web/utils/swat.ts', 'launch_loot'), t('web/utils/swat.ts', 'explode_object'), t('web/data/shipData.ts', 'SHIP_DATA')], 'Uses exact shipdata.c maxLoot table and swat.c:265-287 rand255() < 128 drop gate; asteroids always roll 0-3 rocks', {
+    rule: r('Loot & Debris Drops', 'Asteroids burst into 0-3 boulders (roll & 3). Ships drop Alloy/Cargo only when roll < 128, masked by SHIP_DATA[type].maxLoot & 15 (e.g., Cobra3 3, Python 5, Anaconda 7, Viper 0).', 'rock: r&3 | ship: r<128 ? cnt&maxLoot&15 : 0'),
+  }),
+  gp('swat.c', 'in_target', 'matched', 'Combat & Weapons', [t('web/utils/swat.ts', 'check_target'), t('web/components/InfoViews.tsx', 'OptionsView')], 'Supports exact classic x^2+y^2 <= size (1.0x) via F11 Laser Hitbox toggle alongside Generous (1.4x) default', {
+    rule: r('Laser Hitbox Test', 'Tests target cross-section x^2 + y^2 <= size * scale. Toggle in F11 Options (Gameplay & Combat) between Generous (1.4x default) and Classic (exact 1.0x swat.c:in_target).', 'x^2 + y^2 <= size * (1.0 | 1.4)'),
+  }),
   gp('swat.c', 'make_angry', 'matched', 'Aggression & Crime', [t('web/utils/swat.ts', 'make_angry'), t('web/context/GameContext.tsx', 'fireLaser'), t('web/context/GameContext.tsx', 'fireMissile')], 'Sets FLG_ANGRY plus rotx=4 and acceleration=2 evasive jolt on ships (> ROCK), ignoring FLG_INACTIVE', {
     rule: r('Provoking Ships & Stations', 'Attacking any active ship (> ROCK) sets FLG_ANGRY with evasive pitch (rotx=4) & thrust (accel=2). Attacking a station turns it hostile.', 'rotx = 4, accel = 2, FLG_ANGRY'),
   }),
@@ -441,7 +449,7 @@ export const PARITY_MANIFEST = Object.fromEntries([
     rule: r('Laser Damage & Overheat', 'Mount lasers deal Pulse 15, Beam 18, Military 23, Mining 28; adds +8 LT and drains 1 energy. Overheats & locks fire at LT >= 242.', 'LT >= 242 overheat'),
   }),
   gp('swat.c', 'cool_laser', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', { ruleScope: 'helper' }),
-  gp('swat.c', 'create_other_ship', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_other_ship')], 'Applies INITIAL_FLAGS; always spawns ahead at z=12000 instead of conditional front/behind spawn'),
+  gp('swat.c', 'create_other_ship', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_other_ship')], 'Matches swat.c:959-979 (applies INITIAL_FLAGS and always spawns ahead at z=12000)', { ruleScope: 'helper' }),
   gp('swat.c', 'create_thargoid', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_thargoid'), t('web/data/shipData.ts', 'SHIP_DATA')], 'Preserves INITIAL_FLAGS (FLG_BOLD) via |= FLG_ANGRY | FLG_HAS_ECM, sets bravery=113, uses authentic Thargoid stats (240 energy, 6 Thargons, 18 laser, 50.0 Cr), and launches a ~75% initial Thargon escort (roll > 64)', {
     newkindIncomplete: 'Original swat.c:1032 used flags = FLG_ANGRY | FLG_HAS_ECM, overwriting INITIAL_FLAGS[SHIP_THARGOID] (FLG_BOLD)',
     rule: r('Thargoid Warships & Escorts', 'Thargoids spawn with 240 energy, ECM, 18 laser damage, 50.0 Cr bounty, up to 6 internal Thargon drones, and a ~75% chance (roll > 64) of launching an immediate escort Thargon.', '240 HP, 50.0 Cr, escort > 64/255'),
@@ -450,7 +458,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
     newkindIncomplete: 'Original swat.c:1009 commented out FLG_CLOAKED and used flags = FLG_HAS_ECM, clobbering INITIAL_FLAGS[SHIP_COUGAR] (FLG_POLICE | FLG_CLOAKED)',
     rule: r('Cloaked Cougar & Cloaking Device', 'Rare deep-space intercept (roll == 136 with (planetZ & 0x3e) == 0). Immune to Energy Bombs and non-Military lasers; hides from scanner/lock unless firing. Destroying it salvages the Cloaking Device ([K] to toggle): hides you from Police & hostile fire at 0.25 E/tick (min E 10).', '252 HP, 26 laser, drain 0.25/tick, min E 10'),
   }),
-  gp('swat.c', 'create_trader', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Simplified trader spawn inside random_encounter without FLG_FLY_TO_STATION return route'),
+  gp('swat.c', 'create_trader', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_trader'), t('web/utils/swat.ts', 'random_encounter')], 'Extracted standalone create_trader() matching swat.c:1017-1042 (COBRA3..ANACONDA, rotmat[2].z=-1, velocity=(rnd&31)|16, bravery=rnd/2, ECM on odd rnd)', {
+    rule: r('Deep-Space Traders', 'Spawns a Cobra Mk III, Python, Boa, or Anaconda heading back along -Z with rotz = r&7, velocity = (r&31)|16, bravery = r/2, and ECM on odd rolls.', 'type = COBRA3 + (r & 3)'),
+  }),
   gp('swat.c', 'create_lone_hunter', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_lone_hunter')], 'Preserves INITIAL_FLAGS via |= FLG_ANGRY (fixing C = overwrite) and spawns Constrictor at Orarra in Galaxy 2 during Mission 1', {
     newkindIncomplete: 'Original swat.c:1067 did flags = FLG_ANGRY, overwriting INITIAL_FLAGS (such as FLG_POLICE on Fer-de-Lance)',
     rule: r('Lone Hunters & Constrictor Ambush', 'Spawns a hostile Cobra Mk III Lone through Moray Starboat (or the Constrictor at Orarra in Galaxy 2 during Mission 1) with ECM chance (> 200/255).'),

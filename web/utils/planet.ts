@@ -276,3 +276,37 @@ export function calc_distance(p1: GalaxySeed, p2: GalaxySeed): number {
   // distance = sqrt(dx*dx + dy*dy/4) * 4
   return Math.floor(Math.sqrt(dx * dx + (dy * dy) / 4) * 4);
 }
+
+/**
+ * Maps a chart vertical scale in [minYScale, maxYScale] to a normalized
+ * logarithmic slider ratio in [0, 1], matching mouse-wheel exponential zoom.
+ */
+export function chartScaleToZoomRatio(
+  yScale: number,
+  minYScale: number,
+  maxYScale: number
+): number {
+  if (!Number.isFinite(yScale) || !Number.isFinite(minYScale) || !Number.isFinite(maxYScale)) {
+    return 0;
+  }
+  if (minYScale <= 0 || maxYScale <= minYScale) return 0;
+  const clamped = Math.max(minYScale, Math.min(maxYScale, yScale));
+  return Math.log(clamped / minYScale) / Math.log(maxYScale / minYScale);
+}
+
+/**
+ * Maps a normalized slider ratio in [0, 1] back to a chart vertical scale
+ * in [minYScale, maxYScale] using the same logarithmic curve as wheel zoom.
+ */
+export function chartZoomRatioToScale(
+  ratio: number,
+  minYScale: number,
+  maxYScale: number
+): number {
+  if (!Number.isFinite(ratio) || !Number.isFinite(minYScale) || !Number.isFinite(maxYScale)) {
+    return Math.max(0, minYScale || 0);
+  }
+  if (minYScale <= 0 || maxYScale <= minYScale) return Math.max(0, minYScale);
+  const clamped = Math.max(0, Math.min(1, ratio));
+  return minYScale * Math.pow(maxYScale / minYScale, clamped);
+}

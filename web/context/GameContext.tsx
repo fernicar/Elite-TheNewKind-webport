@@ -24,14 +24,16 @@ import {
   FORGIVING_LANDING_MAX_SPEED, FORGIVING_LANDING_SLOT_DOT_MAX,
   DOCKING_PERMISSION_RANGE, STATION_PROXIMITY_RANGE,
   corrupt_witchspace_planet, should_trigger_witchspace, compute_witchspace_safe_fuel,
-  step_hyperspace_countdown, should_tick_hyperspace_countdown, get_hyperspace_start_countdown
+  step_hyperspace_countdown, should_tick_hyperspace_countdown, get_hyperspace_start_countdown,
+  formatHudMessage
 } from '../utils/space';
 import {
   tactics, random_encounter, check_target, missile_tactics, scoop_item, explode_object,
-  make_angry, evaluate_fuel_scoop, LASER_OVERHEAT_TEMP, PASSIVE_SUN_SCOOP_MIN_TEMP, MAX_FUEL_LEVEL,
+  check_missiles, make_angry, evaluate_fuel_scoop, LASER_OVERHEAT_TEMP, PASSIVE_SUN_SCOOP_MIN_TEMP, MAX_FUEL_LEVEL,
   LEGAL_FUGITIVE_VIPER_PENALTY, create_thargoid, create_cougar, INITIAL_FLAGS, WITCHSPACE_MAX_SWARM,
   CLOAK_ENERGY_DRAIN_PER_TICK, CLOAK_MIN_ENERGY,
-  calculateKillScoreAward, didCrossRankMilestone, evaluateLaserDamage
+  HITBOX_SCALE_CLASSIC, HITBOX_SCALE_GENEROUS,
+  calculateKillScoreAward, didCrossRankMilestone, evaluateLaserDamage, has_active_hostiles
 } from '../utils/swat';
 import { auto_pilot_ship } from '../utils/pilot';
 import { soundManager, Snd } from '../utils/sound';
@@ -40,6 +42,8 @@ import { create_init_matrix, set_init_matrix, unit_vector, tidy_matrix } from '.
 import {
   saveCommanderToDB,
   loadCommanderFromDB,
+  loadLatestCommanderFromDB,
+  set_commander_name,
   GameSettings,
   loadSettingsFromStorage,
   saveSettingsToStorage,
@@ -152,6 +156,7 @@ interface GameContextType extends GameState {
 
   saveGame: () => void;
   loadGame: () => void;
+  renameCommander: (rawName: string) => boolean;
   exportSaveJson: () => Promise<void>;
   importSaveJson: (rawJson: string) => Promise<boolean>;
   resetGame: () => void;
@@ -509,11 +514,12 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const showTimedMessage = useCallback((msg: string, durationMs = 2600) => {
-    setMessage(msg);
+    const formatted = formatHudMessage(msg);
+    setMessage(formatted);
     if (messageTimeoutRef.current) window.clearTimeout(messageTimeoutRef.current);
-    if (msg) {
+    if (formatted) {
       messageTimeoutRef.current = window.setTimeout(() => {
-        setMessage(curr => (curr === msg ? '' : curr));
+        setMessage(curr => (curr === formatted ? '' : curr));
       }, durationMs);
     }
   }, []);
@@ -787,7 +793,10 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
     soundManager.play(Snd.PULSE);
 
-    const hitIndex = check_target(universeRef.current, laserType, screen);
+    const hitboxScale = settingsRef.current.classicHitbox
+      ? HITBOX_SCALE_CLASSIC
+      : HITBOX_SCALE_GENEROUS;
+    const hitIndex = check_target(universeRef.current, laserType, screen, hitboxScale);
     if (hitIndex !== -1) {
       const target = universeRef.current[hitIndex];
       const baseDamage =
@@ -895,7 +904,14 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
   // --- Main Game Loop (20Hz Physics + 3D Intros & Flight) ---
   useEffect(() => {
+    let isDisposed = false;
+
     const updateGame = (time: number) => {
+      gameLoopRef.current = 0;
+      if (isDisposed || document.hidden) {
+        lastTickRef.current = 0;
+        return;
+      }
       if (!lastTickRef.current) lastTickRef.current = time;
       const delta = time - lastTickRef.current;
 
@@ -1196,6 +1212,16 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
             const st = create_universe_object(stType, sx, sy, sz, smat);
             st.rotz = -127;
             universeRef.current.push(st);
+            const stIdx = universeRef.current.length - 1;
+            const canAutoTrack =
+              !has_active_hostiles(universeRef.current) && !missileArmedRef.current;
+            if (canAutoTrack) {
+              setTargetIndex(stIdx);
+              targetIndexRef.current = stIdx;
+              showTimedMessage('STATION DETECTED\nAUTO-TRACKING', 3200);
+            } else {
+              showTimedMessage('STATION DETECTED\nCOMPASS LOCKED', 2800);
+            }
           }
 
           // Update Altitude from Planet
@@ -1369,23 +1395,27 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
           }
 
           // 3. Cleanup Removed/Far Objects (stations despawn > 57344 per space.c:658)
+          const oldUniverse = universeRef.current;
           const oldTargetObj =
-            targetIndexRef.current !== null ? universeRef.current[targetIndexRef.current] ?? null : null;
+            targetIndexRef.current !== null ? oldUniverse[targetIndexRef.current] ?? null : null;
           let targetLost = false;
           const nextUniverse: UniverseObject[] = [];
-          for (let idx = 0; idx < universeRef.current.length; idx++) {
-            const obj = universeRef.current[idx];
+          const indexMap: number[] = new Array(oldUniverse.length).fill(-1);
+          for (let idx = 0; idx < oldUniverse.length; idx++) {
+            const obj = oldUniverse[idx];
             if (targetIndexRef.current === idx && (obj.flags & FLG_DEAD)) {
               targetLost = true;
             }
 
             if (obj.type > 0 && obj.distance > LOCAL_BUBBLE_RADIUS) {
-              if (targetIndexRef.current === idx) targetLost = true;
+              const res = check_missiles(idx, oldUniverse, targetIndexRef.current);
+              if (res.targetLost) targetLost = true;
               continue;
             }
 
             if (obj.flags & FLG_REMOVE) {
-              if (targetIndexRef.current === idx) targetLost = true;
+              const res = check_missiles(idx, oldUniverse, targetIndexRef.current);
+              if (res.targetLost) targetLost = true;
               // Award bounty only on combat kills (FLG_DEAD), not landed shuttles or scooped cargo
               if (obj.flags & FLG_DEAD) {
                 if (obj.type === ShipType.VIPER) {
@@ -1406,7 +1436,21 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
               }
               continue;
             }
+            indexMap[idx] = nextUniverse.length;
             nextUniverse.push(obj);
+          }
+
+          // Remap active missile target indices after compaction (prevents target drift)
+          for (let i = 0; i < nextUniverse.length; i++) {
+            const obj = nextUniverse[i];
+            if (obj.type === ShipType.MISSILE && obj.target >= 0 && !(obj.flags & FLG_DEAD)) {
+              const mapped = indexMap[obj.target] ?? -1;
+              if (mapped === -1) {
+                obj.flags |= FLG_DEAD;
+              } else {
+                obj.target = mapped;
+              }
+            }
           }
           universeRef.current = nextUniverse;
 
@@ -1565,8 +1609,28 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       gameLoopRef.current = requestAnimationFrame(updateGame);
     };
 
-    gameLoopRef.current = requestAnimationFrame(updateGame);
-    return () => cancelAnimationFrame(gameLoopRef.current);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (gameLoopRef.current) {
+          cancelAnimationFrame(gameLoopRef.current);
+          gameLoopRef.current = 0;
+        }
+        lastTickRef.current = 0;
+      } else if (!isDisposed && !gameLoopRef.current) {
+        lastTickRef.current = 0;
+        gameLoopRef.current = requestAnimationFrame(updateGame);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (!document.hidden) {
+      gameLoopRef.current = requestAnimationFrame(updateGame);
+    }
+    return () => {
+      isDisposed = true;
+      if (gameLoopRef.current) cancelAnimationFrame(gameLoopRef.current);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [dock, fireLaser, showTimedMessage, syncCanDriveJump, triggerGameOver, clearHyperCountdown]);
 
   // Actions
@@ -1809,10 +1873,25 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const renameCommander = useCallback((rawName: string): boolean => {
+    const nextName = set_commander_name(rawName);
+    if (!nextName) {
+      soundManager.play(Snd.BOOP);
+      showTimedMessage('INVALID NAME (A-Z, 0-9)', 1800);
+      return false;
+    }
+    const updated: Commander = { ...commanderRef.current, name: nextName };
+    commanderRef.current = updated;
+    setCommander(updated);
+    soundManager.play(Snd.BEEP);
+    showTimedMessage(`COMMANDER ${nextName}`, 1800);
+    return true;
+  }, [showTimedMessage]);
+
   const loadGame = async () => {
     showTimedMessage('LOADING...');
     try {
-      const saved = await loadCommanderFromDB('JAMESON');
+      const saved = (await loadLatestCommanderFromDB()) ?? (await loadCommanderFromDB('JAMESON'));
       if (saved) {
         clearCloak();
         clearHyperCountdown();
@@ -1826,7 +1905,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         updatePlanetData(saved.dockedPlanet, saved.commander);
         setScreen(Screen.CMDR_STATUS);
         setView(View.DOCKED);
-        showTimedMessage('GAME LOADED');
+        showTimedMessage(`LOADED: ${saved.commander.name}`, 2000);
       } else {
         showTimedMessage('NO SAVE FOUND');
       }
@@ -1983,7 +2062,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         viewRef.current = View.FLIGHT;
         setCurrentScreen(Screen.FRONT_VIEW);
         currentScreenRef.current = Screen.FRONT_VIEW;
-        const launchedFlight: FlightState = { ...INITIAL_FLIGHT_STATE, speed: 12, roll: 0, climb: 0 };
+        const launchedFlight: FlightState = { ...INITIAL_FLIGHT_STATE, speed: 12, roll: -15, climb: 0 };
         setFlightState(launchedFlight);
         flightStateRef.current = launchedFlight;
         setFlightMode('BATTLE');
@@ -2809,7 +2888,10 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       isLiveObject(o) && Boolean(o.flags & (FLG_ANGRY | FLG_HOSTILE));
 
     // Prefer a hostile currently in sights, otherwise nearest live hostile
-    const inSights = check_target(univ, 0, currentScreenRef.current);
+    const hitboxScale = settingsRef.current.classicHitbox
+      ? HITBOX_SCALE_CLASSIC
+      : HITBOX_SCALE_GENEROUS;
+    const inSights = check_target(univ, 0, currentScreenRef.current, hitboxScale);
     let chosen = -1;
     if (inSights !== -1 && univ[inSights] && isHostile(univ[inSights])) {
       chosen = inSights;
@@ -3093,6 +3175,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         buyLaser,
         saveGame,
         loadGame,
+        renameCommander,
         exportSaveJson,
         importSaveJson,
         resetGame,

@@ -447,7 +447,7 @@ export const ModelViewer = () => {
       antialias: antiAliasEnabled,
       alpha: false,
       depth: true,
-      powerPreference: 'high-performance',
+      powerPreference: 'default',
     });
     if (!gl) return;
 

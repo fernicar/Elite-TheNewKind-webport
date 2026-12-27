@@ -977,6 +977,285 @@ test('Cloaked Cougar encounter, player cloak AI stealth, and 15-second hyperspac
   assert.deepEqual(step_hyperspace_countdown(0), { nextCountdown: 0, complete: true });
 });
 
+test('check_missiles cleanup and set_commander_name sanitization match original C rules', () => {
+  const { ShipType, FLG_DEAD } = typesMod;
+  const { create_universe_object } = spaceMod;
+  const { check_missiles, explode_object } = swatMod;
+  const { set_commander_name, MAX_COMMANDER_NAME_LENGTH } = storageMod;
 
+  // 1. check_missiles disarms player lock and marks only missiles tracking `un` as FLG_DEAD
+  const targetA = create_universe_object(ShipType.COBRA3_LONE, 0, 0, 800);
+  const targetB = create_universe_object(ShipType.SIDEWINDER, 200, 0, 900);
+  const mOnA = create_universe_object(ShipType.MISSILE, 0, 0, 400);
+  mOnA.target = 0;
+  const mOnB = create_universe_object(ShipType.MISSILE, 100, 0, 450);
+  mOnB.target = 1;
+  const mOnPlayer = create_universe_object(ShipType.MISSILE, 0, 0, 500);
+  mOnPlayer.target = -1;
+  const univ = [targetA, targetB, mOnA, mOnB, mOnPlayer];
 
+  let targetLostCalled = false;
+  const res = check_missiles(0, univ, 0, () => {
+    targetLostCalled = true;
+  });
+  assert.equal(res.targetLost, true);
+  assert.equal(res.invalidatedMissiles, 1);
+  assert.equal(targetLostCalled, true);
+  assert.ok((mOnA.flags & FLG_DEAD) !== 0, 'Missile tracking lost target must be marked FLG_DEAD');
+  assert.equal(mOnB.flags & FLG_DEAD, 0, 'Missile tracking another ship must stay live');
+  assert.equal(mOnPlayer.flags & FLG_DEAD, 0, 'Missile tracking player (-1) must stay live');
+
+  // 2. explode_object calls check_missiles automatically
+  explode_object(1, univ);
+  assert.ok((mOnB.flags & FLG_DEAD) !== 0, 'explode_object must mark tracking missiles FLG_DEAD');
+
+  // 3. set_commander_name strips paths, stops at first non-alnum, uppercases, caps at 31 chars
+  assert.equal(MAX_COMMANDER_NAME_LENGTH, 31);
+  assert.equal(set_commander_name('jameson.nkc'), 'JAMESON');
+  assert.equal(set_commander_name('  /saves/ace42.nkc  '), 'ACE42');
+  assert.equal(set_commander_name('C:\\elite\\viper_one.nkc'), 'VIPER');
+  assert.equal(set_commander_name('a'.repeat(40)), 'A'.repeat(31));
+  assert.equal(set_commander_name('   '), '');
+  assert.equal(set_commander_name('!@#invalid'), '');
+});
+
+test('launch_loot maxLoot table, create_trader spawn attributes, and classic/generous hitbox toggle', () => {
+  const { ShipType, Screen, FLG_HAS_ECM } = typesMod;
+  const { create_universe_object } = spaceMod;
+  const {
+    launch_loot,
+    explode_object,
+    create_trader,
+    check_target,
+    LOOT_DROP_ROLL_LIMIT,
+    HITBOX_SCALE_CLASSIC,
+    HITBOX_SCALE_GENEROUS,
+  } = swatMod;
+  const { SHIP_DATA } = shipDataMod;
+  const { DEFAULT_GAME_SETTINGS, sanitizeSettings, HITBOX_MODE_LABELS } = storageMod;
+
+  // 1. launch_loot rocks drop roll & 3 fragments regardless of >= 128
+  const rockUniv = [create_universe_object(ShipType.ASTEROID, 0, 0, 1000)];
+  assert.equal(launch_loot(0, ShipType.ROCK, rockUniv, () => 255), 3);
+  assert.equal(rockUniv.slice(1).filter(o => o.type === ShipType.ROCK).length, 3);
+
+  // 2. Non-rock loot returns 0 when roll >= LOOT_DROP_ROLL_LIMIT (128)
+  const gatedUniv = [create_universe_object(ShipType.ANACONDA, 0, 0, 1000)];
+  assert.equal(LOOT_DROP_ROLL_LIMIT, 128);
+  assert.equal(launch_loot(0, ShipType.CARGO, gatedUniv, () => 128), 0);
+  assert.equal(gatedUniv.length, 1);
+
+  // 3. Non-rock loot masks roll by SHIP_DATA[type].maxLoot & 15
+  assert.equal(SHIP_DATA[ShipType.VIPER].maxLoot, 0);
+  assert.equal(SHIP_DATA[ShipType.COBRA3].maxLoot, 3);
+  assert.equal(SHIP_DATA[ShipType.PYTHON].maxLoot, 5);
+  assert.equal(SHIP_DATA[ShipType.ANACONDA].maxLoot, 7);
+
+  const viperUniv = [create_universe_object(ShipType.VIPER, 0, 0, 1000)];
+  assert.equal(launch_loot(0, ShipType.CARGO, viperUniv, () => 127), 0);
+
+  const cobraUniv = [create_universe_object(ShipType.COBRA3, 0, 0, 1000)];
+  assert.equal(launch_loot(0, ShipType.CARGO, cobraUniv, () => 127), 3);
+
+  const anacondaUniv = [create_universe_object(ShipType.ANACONDA, 0, 0, 1000)];
+  assert.equal(launch_loot(0, ShipType.ALLOY, anacondaUniv, () => 127), 7);
+
+  // explode_object dispatches launch_loot for ships (alloy + cargo)
+  const expUniv = [create_universe_object(ShipType.COBRA3, 0, 0, 1000)];
+  explode_object(0, expUniv, undefined, () => 3);
+  assert.equal(expUniv.slice(1).filter(o => o.type === ShipType.ALLOY).length, 3);
+  assert.equal(expUniv.slice(1).filter(o => o.type === ShipType.CARGO).length, 3);
+
+  // 4. create_trader spawns COBRA3..ANACONDA facing -Z with classic roll/vel/bravery/ECM
+  const tRolls = [2, 35, 13]; // type=COBRA3+2 (BOA), rnd=35 (odd => ECM), rotz=13&7=5
+  let ti = 0;
+  const traderUniv = [];
+  const tIdx = create_trader(traderUniv, () => tRolls[ti++] ?? 0);
+  assert.equal(tIdx, 0);
+  const trader = traderUniv[0];
+  assert.equal(trader.type, ShipType.COBRA3 + 2);
+  assert.equal(trader.rotmat[0].x, -1.0);
+  assert.equal(trader.rotmat[2].z, -1.0);
+  assert.equal(trader.rotz, 5);
+  assert.equal(trader.velocity, (35 & 31) | 16);
+  assert.equal(trader.bravery, 35 / 2);
+  assert.ok((trader.flags & FLG_HAS_ECM) !== 0);
+
+  // Even rnd => no ECM added (unless already set)
+  const tEvenRolls = [0, 34, 2];
+  let ei = 0;
+  const traderEvenUniv = [];
+  create_trader(traderEvenUniv, () => tEvenRolls[ei++] ?? 0);
+  assert.equal(traderEvenUniv[0].flags & FLG_HAS_ECM, 0);
+
+  // 5. check_target respects Classic (1.0x) vs Generous (1.4x) hitbox scale
+  const size = SHIP_DATA[ShipType.COBRA3_LONE].size;
+  const xEdge = Math.sqrt(size * 1.2);
+  const targetUniv = [create_universe_object(ShipType.COBRA3_LONE, xEdge, 0, 1000)];
+  assert.equal(HITBOX_SCALE_CLASSIC, 1.0);
+  assert.equal(HITBOX_SCALE_GENEROUS, 1.4);
+  assert.equal(check_target(targetUniv, 0, Screen.FRONT_VIEW, HITBOX_SCALE_CLASSIC), -1);
+  assert.equal(check_target(targetUniv, 0, Screen.FRONT_VIEW, HITBOX_SCALE_GENEROUS), 0);
+
+  // 6. classicHitbox setting defaults to false (Generous) and sanitizes cleanly
+  assert.deepEqual(HITBOX_MODE_LABELS, ['Generous', 'Classic']);
+  assert.equal(DEFAULT_GAME_SETTINGS.classicHitbox, false);
+  assert.equal(sanitizeSettings({ classicHitbox: true }).classicHitbox, true);
+  assert.equal(sanitizeSettings({ classicHitbox: 'yes' }).classicHitbox, false);
+});
+
+test('projectScannerBlip covers mass-lock bubble, clamps altitude, and reveals firing cloaked ships', () => {
+  const { ShipType, FLG_DEAD, FLG_CLOAKED, FLG_FIRING } = typesMod;
+  const { create_universe_object, projectScannerBlip, LOCAL_BUBBLE_RADIUS } = spaceMod;
+
+  const bounds = { cx: 256, cy: 85, rx: 136, ry: 44 };
+
+  // 1. Close ship straight ahead renders inside well (not rim-clamped)
+  const near = create_universe_object(ShipType.COBRA3_LONE, 0, 0, 12000);
+  const nearProj = projectScannerBlip(near, bounds);
+  assert.ok(nearProj);
+  assert.equal(nearProj.outOfRange, false);
+  assert.equal(nearProj.isMassLocking, true);
+  assert.ok(nearProj.screenZ < bounds.cy, 'Ahead ship (+Z) should plot above scanner center');
+
+  // 2. Ship far beyond old 15,360 clip (40,000 units ahead, still <= 57,344 mass-lock bubble)
+  const farAhead = create_universe_object(ShipType.PYTHON, 0, 0, 40000);
+  const farProj = projectScannerBlip(farAhead, bounds);
+  assert.ok(farProj, 'Mass-locking ship inside 57,344 must be visible on scanner rim');
+  assert.equal(farProj.outOfRange, true);
+  assert.equal(farProj.isMassLocking, true);
+  assert.ok(farProj.screenZ < bounds.cy);
+
+  // 3. Diagonal far mass-locking ship (-35000, 0, +20000) stays inside ellipse bezel on front-left rim
+  const diag = create_universe_object(ShipType.SIDEWINDER, -35000, 0, 20000);
+  const diagProj = projectScannerBlip(diag, bounds);
+  assert.ok(diagProj);
+  assert.equal(diagProj.outOfRange, true);
+  assert.ok(diagProj.screenX < bounds.cx);
+  assert.ok(diagProj.screenZ < bounds.cy);
+  const norm = Math.hypot((diagProj.screenX - bounds.cx) / bounds.rx, (diagProj.screenZ - bounds.cy) / bounds.ry);
+  assert.ok(norm <= 0.93, `Rim blip norm (${norm}) must stay inside scanner bezel`);
+
+  // 4. Ship outside LOCAL_BUBBLE_RADIUS (> 57,344) is hidden
+  const beyond = create_universe_object(ShipType.COBRA3, 0, 0, LOCAL_BUBBLE_RADIUS + 100);
+  assert.equal(projectScannerBlip(beyond, bounds), null);
+
+  // 5. Cloaked ship hidden unless FLG_FIRING is set; dead ship always hidden
+  const cougar = create_universe_object(ShipType.COUGAR, 0, 0, 5000);
+  cougar.flags = FLG_CLOAKED;
+  assert.equal(projectScannerBlip(cougar, bounds), null);
+  cougar.flags = FLG_CLOAKED | FLG_FIRING;
+  assert.ok(projectScannerBlip(cougar, bounds));
+  cougar.flags |= FLG_DEAD;
+  assert.equal(projectScannerBlip(cougar, bounds), null);
+
+  // 6. Extreme altitude (+40,000 Y) stays clamped inside scanner ellipse
+  const highAlt = create_universe_object(ShipType.VIPER, 0, 40000, 5000);
+  const highProj = projectScannerBlip(highAlt, bounds);
+  assert.ok(highProj);
+  assert.ok(highProj.screenH >= bounds.cy - bounds.ry && highProj.screenH <= bounds.cy + bounds.ry);
+});
+
+test('formatHudMessage wraps long red HUD banners into balanced two-line phrases', () => {
+  const { formatHudMessage } = spaceMod;
+
+  // Short messages remain a single crisp line
+  assert.equal(formatHudMessage('MASS LOCKED: SHIP'), 'MASS LOCKED: SHIP');
+  assert.equal(formatHudMessage('HYPERSPACE ABORTED'), 'HYPERSPACE ABORTED');
+
+  // Explicit newlines are preserved
+  assert.equal(
+    formatHudMessage('STATION DETECTED\nAUTO-TRACKING'),
+    'STATION DETECTED\nAUTO-TRACKING'
+  );
+
+  // Natural separators (' — ', ' - ') split cleanly without trailing dashes or orphan words
+  assert.equal(
+    formatHudMessage('NO TARGET PLANET — SELECT ON CHART'),
+    'NO TARGET PLANET\nSELECT ON CHART'
+  );
+  assert.equal(
+    formatHudMessage('DOCKING CLEARED - ALIGN SLOT'),
+    'DOCKING CLEARED\nALIGN SLOT'
+  );
+  assert.equal(
+    formatHudMessage('LOW ENERGY — CLOAK UNAVAILABLE'),
+    'LOW ENERGY\nCLOAK UNAVAILABLE'
+  );
+  assert.equal(
+    formatHudMessage('ENERGY BOMB NOT FITTED — BUY AT STATION'),
+    'ENERGY BOMB NOT FITTED\nBUY AT STATION'
+  );
+
+  // Unseparated long messages split near character midpoint (no lone orphan words)
+  assert.equal(
+    formatHudMessage('CLOAKED COUGAR DETECTED!'),
+    'CLOAKED COUGAR\nDETECTED!'
+  );
+  assert.equal(
+    formatHudMessage('INSUFFICIENT FUEL (NEED 4.2 LY)'),
+    'INSUFFICIENT FUEL\n(NEED 4.2 LY)'
+  );
+  assert.equal(formatHudMessage('   '), '');
+});
+
+test('fpsLimit setting and shouldRenderFrame frame-rate limiter behave as expected', () => {
+  const { FPS_LIMIT_VALUES, FPS_LIMIT_LABELS, DEFAULT_GAME_SETTINGS, sanitizeSettings } = storageMod;
+  const { shouldRenderFrame } = spaceMod;
+
+  assert.deepEqual([...FPS_LIMIT_VALUES], [60, 45, 30, 20, 15]);
+  assert.deepEqual([...FPS_LIMIT_LABELS], ['60 FPS', '45 FPS', '30 FPS', '20 FPS', '15 FPS']);
+  assert.equal(DEFAULT_GAME_SETTINGS.fpsLimit, 0);
+
+  assert.equal(sanitizeSettings({ fpsLimit: 2 }).fpsLimit, 2);
+  assert.equal(sanitizeSettings({ fpsLimit: 99 }).fpsLimit, 0);
+  assert.equal(sanitizeSettings({ fpsLimit: -1 }).fpsLimit, 0);
+
+  // First frame always renders
+  assert.equal(shouldRenderFrame(100, 0, 30), true);
+  assert.equal(shouldRenderFrame(100, -5, 15), true);
+
+  // 60 FPS allows ~16.6ms intervals with 1ms tolerance
+  assert.equal(shouldRenderFrame(1016, 1000, 60), true);
+  assert.equal(shouldRenderFrame(1010, 1000, 60), false);
+
+  // 30 FPS skips 20ms, renders at 33ms
+  assert.equal(shouldRenderFrame(1020, 1000, 30), false);
+  assert.equal(shouldRenderFrame(1033, 1000, 30), true);
+
+  // 20 FPS skips 40ms, renders at 50ms
+  assert.equal(shouldRenderFrame(1040, 1000, 20), false);
+  assert.equal(shouldRenderFrame(1050, 1000, 20), true);
+
+  // 15 FPS skips 60ms, renders at 67ms
+  assert.equal(shouldRenderFrame(1060, 1000, 15), false);
+  assert.equal(shouldRenderFrame(1067, 1000, 15), true);
+});
+
+test('chart zoom slider logarithmic mapping covers full mouse-wheel range', () => {
+  const { chartScaleToZoomRatio, chartZoomRatioToScale } = planetMod;
+
+  const minY = 2.9;
+  const maxY = 17.4;
+
+  // Endpoints map cleanly to 0 and 1
+  assert.equal(chartScaleToZoomRatio(minY, minY, maxY), 0);
+  assert.equal(chartScaleToZoomRatio(maxY, minY, maxY), 1);
+  assert.equal(chartZoomRatioToScale(0, minY, maxY), minY);
+  assert.ok(Math.abs(chartZoomRatioToScale(1, minY, maxY) - maxY) < 1e-9);
+
+  // Clamping out-of-range inputs
+  assert.equal(chartScaleToZoomRatio(0.5, minY, maxY), 0);
+  assert.equal(chartScaleToZoomRatio(999, minY, maxY), 1);
+  assert.equal(chartZoomRatioToScale(-0.2, minY, maxY), minY);
+  assert.ok(Math.abs(chartZoomRatioToScale(1.4, minY, maxY) - maxY) < 1e-9);
+
+  // Round-trip across arbitrary zoom levels (geometric mean at midpoint 0.5)
+  const midScale = chartZoomRatioToScale(0.5, minY, maxY);
+  assert.ok(Math.abs(midScale - Math.sqrt(minY * maxY)) < 1e-9);
+  for (const r of [0, 0.15, 0.35, 0.5, 0.72, 0.9, 1]) {
+    const s = chartZoomRatioToScale(r, minY, maxY);
+    assert.ok(Math.abs(chartScaleToZoomRatio(s, minY, maxY) - r) < 1e-9);
+  }
+});
 

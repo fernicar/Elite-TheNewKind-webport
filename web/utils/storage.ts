@@ -76,6 +76,25 @@ export const saveCommanderToDB = async (data: Omit<SaveData, 'timestamp'>): Prom
   }
 };
 
+export const MAX_COMMANDER_NAME_LENGTH = 31;
+
+/**
+ * Ported from alg_main.c:set_commander_name(char *path).
+ * Strips any directory prefix, takes up to 31 leading alphanumeric characters,
+ * and converts them to uppercase.
+ */
+export function set_commander_name(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  const baseName = trimmed.split(/[/\\]/).pop() ?? '';
+  let result = '';
+  for (let i = 0; i < baseName.length && result.length < MAX_COMMANDER_NAME_LENGTH; i++) {
+    const ch = baseName[i];
+    if (!/[a-zA-Z0-9]/.test(ch)) break;
+    result += ch.toUpperCase();
+  }
+  return result;
+}
+
 export const loadCommanderFromDB = async (name: string = "JAMESON"): Promise<SaveData | null> => {
   try {
       const db = await initDB();
@@ -89,6 +108,31 @@ export const loadCommanderFromDB = async (name: string = "JAMESON"): Promise<Sav
       });
   } catch (e) {
       console.warn("Load failed (DB not available)", e);
+      return null;
+  }
+};
+
+export const loadLatestCommanderFromDB = async (): Promise<SaveData | null> => {
+  try {
+      const db = await initDB();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction([STORE_NAME], 'readonly');
+        const store = transaction.objectStore(STORE_NAME);
+        const request = store.getAll();
+
+        request.onsuccess = () => {
+          const all = (request.result || []) as SaveData[];
+          if (all.length === 0) {
+            resolve(null);
+            return;
+          }
+          all.sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
+          resolve(all[0]);
+        };
+        request.onerror = () => reject(request.error);
+      });
+  } catch (e) {
+      console.warn("Load latest failed (DB not available)", e);
       return null;
   }
 };
@@ -115,7 +159,13 @@ export interface GameSettings {
   debrisKillScore: number;
   showKillScorePopups: boolean;
   hyperCountdown: number; // 0 = Instant, 1 = 15 Sec (1s/tick), 2 = Classic (4 game ticks/tick)
+  classicHitbox: boolean; // false = Generous (1.4x), true = Classic (1.0x exact swat.c:in_target)
+  fpsLimit: number; // Index into FPS_LIMIT_VALUES: 0=60, 1=45, 2=30, 3=20, 4=15
 }
+
+export const HITBOX_MODE_LABELS = ['Generous', 'Classic'] as const;
+export const FPS_LIMIT_VALUES = [60, 45, 30, 20, 15] as const;
+export const FPS_LIMIT_LABELS = ['60 FPS', '45 FPS', '30 FPS', '20 FPS', '15 FPS'] as const;
 
 export const FONT_STYLE_LABELS = ['Tech Mono', 'System'] as const;
 export const FONT_STYLE_STACKS = [
@@ -157,6 +207,8 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   debrisKillScore: 0,
   showKillScorePopups: false,
   hyperCountdown: 1,
+  classicHitbox: false,
+  fpsLimit: 0,
 };
 
 const getDefaultSettings = (): GameSettings => ({
@@ -199,6 +251,8 @@ export const sanitizeSettings = (parsed: unknown, fallback: GameSettings = getDe
     debrisKillScore: clampStepInt(p.debrisKillScore, 0, 10, 1, fallback.debrisKillScore),
     showKillScorePopups: typeof p.showKillScorePopups === 'boolean' ? p.showKillScorePopups : fallback.showKillScorePopups,
     hyperCountdown: clampInt(p.hyperCountdown, 0, HYPER_COUNTDOWN_LABELS.length - 1, fallback.hyperCountdown),
+    classicHitbox: typeof p.classicHitbox === 'boolean' ? p.classicHitbox : fallback.classicHitbox,
+    fpsLimit: clampInt(p.fpsLimit, 0, FPS_LIMIT_VALUES.length - 1, fallback.fpsLimit),
   };
 };
 

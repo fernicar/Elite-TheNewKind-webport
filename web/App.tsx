@@ -17,6 +17,7 @@ import { StarChartView } from './components/StarCharts';
 import { Dashboard } from './components/Dashboard';
 import { SpaceView } from './components/SpaceView';
 import { ModelViewer } from './components/ModelViewer';
+import { DashboardTracer } from './components/DashboardTracer';
 import { soundManager, Snd } from './utils/sound';
 import { assetManager, AssetKeys } from './utils/assets';
 import { SHIP_DATA } from './data/shipData';
@@ -852,8 +853,8 @@ const MainViewport = () => {
       )}
 
       {message && (
-        <div className="absolute top-[20%] w-full text-center pointer-events-none z-40">
-          <span className="inline-block whitespace-pre-line bg-red-900 text-white border border-red-500 uppercase font-bold text-[24px] leading-tight px-3 py-1 shadow-[0_0_10px_red]">{message}</span>
+        <div className="absolute top-[20%] w-full px-2 flex justify-center pointer-events-none z-40">
+          <span className="inline-block max-w-[355px] text-center whitespace-pre-line bg-red-900 text-white border border-red-500 uppercase font-bold text-[24px] leading-tight px-3 py-1 shadow-[0_0_10px_red]">{message}</span>
         </div>
       )}
     </div>
@@ -1956,6 +1957,11 @@ const GameInterface = () => {
             }
             return;
         }
+        // Ignore global game hotkeys while typing in modal inputs ([FIND], [NAME])
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl && (targetEl.tagName === 'INPUT' || targetEl.tagName === 'TEXTAREA' || targetEl.isContentEditable)) {
+            return;
+        }
         // Let the Remap Keys and Model Viewer screens handle their own key input directly
         if (currentScreen === Screen.REMAP_KEYS || currentScreen === Screen.MODEL_VIEWER) return;
 
@@ -2366,6 +2372,7 @@ const GameInterface = () => {
   const [showMenu, setShowMenu] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
   const [showRecorderSettings, setShowRecorderSettings] = useState(false);
+  const [showDashboardTracer, setShowDashboardTracer] = useState(false);
   const [recorderSettings, setRecorderSettings] = useState<WebmRecorderSettings>(() => loadWebmSettings());
   const [recordingStatus, setRecordingStatus] = useState<'IDLE' | 'RECORDING' | 'FINALIZING'>('IDLE');
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -2651,7 +2658,7 @@ const GameInterface = () => {
                           <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { resetGame(); setShowMenu(false); }}>7. QUIT TO MENU</button>
                           <div className="flex items-center justify-between gap-2 border-t border-green-900/70 mt-[2px] pt-[2px]">
                               <button
-                                  className={`flex-1 text-left uppercase leading-none px-1 ${
+                                  className={`flex-1 text-left uppercase leading-none ${
                                     recordingStatus === 'RECORDING'
                                       ? 'text-red-400 hover:bg-red-900 hover:text-white font-bold'
                                       : 'text-cyan-400 hover:bg-cyan-900 hover:text-white'
@@ -2679,18 +2686,24 @@ const GameInterface = () => {
                                   CFG
                               </button>
                           </div>
+                          <button
+                              className="text-left text-cyan-300 hover:bg-cyan-900 hover:text-white uppercase leading-none"
+                              onClick={() => { setShowMenu(false); setShowDashboardTracer(true); }}
+                          >
+                              9. DASHBOARD TRACER
+                          </button>
                           
-                          <div className="border-t border-green-700 mt-[2px]">
+                          <div className="border-t border-green-700 mt-[2px] pt-[2px]">
                               <button 
-                                  className="w-full text-left text-yellow-400 hover:bg-yellow-900/30 flex justify-between uppercase leading-none"
+                                  className="w-full text-left text-yellow-300 font-bold hover:bg-yellow-900/30 flex items-center gap-2 uppercase leading-none text-[22px]"
                                   onClick={() => setDebugMode(!debugMode)}
                               >
-                                  <span>0. DEBUG / CHEATS</span>
+                                  <span>0. DEBUG / CHEATS:</span>
                                   <span>{debugMode ? '(ON)' : '(OFF)'}</span>
                               </button>
                               
                               {debugMode && (
-                                  <div className="flex flex-col gap-0 pl-3 text-[18px] leading-tight uppercase text-green-500">
+                                  <div className="flex flex-col gap-0 pl-3 text-[20px] leading-tight uppercase text-green-500">
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatAddCredits(); setShowMenu(false); }}>ADD 1000 CR</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatMaxFuel(); setShowMenu(false); }}>MAX FUEL</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatRefillShields(); setShowMenu(false); }}>REFILL SHIELDS</button>
@@ -2704,10 +2717,10 @@ const GameInterface = () => {
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatGalacticJump(); setShowMenu(false); }}>GALACTIC JUMP</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSetEliteRank(); setShowMenu(false); }}>SET ELITE RANK</button>
                                       <button
-                                          className={`text-left hover:bg-green-900 hover:text-white px-1 uppercase flex justify-between ${invincible ? 'text-yellow-300 font-bold' : ''}`}
+                                          className={`text-left hover:bg-green-900 hover:text-white px-1 uppercase flex items-center gap-2 ${invincible ? 'text-yellow-300 font-bold' : ''}`}
                                           onClick={() => { cheatToggleInvincible(); setShowMenu(false); }}
                                       >
-                                          <span>INVINCIBILITY</span>
+                                          <span>INVINCIBILITY:</span>
                                           <span>{invincible ? '(ON)' : '(OFF)'}</span>
                                       </button>
                                   </div>
@@ -2715,6 +2728,11 @@ const GameInterface = () => {
                           </div>
                       </div>
                   </div>
+              )}
+
+              {/* Interactive SVG Dashboard Layout Tracer */}
+              {showDashboardTracer && (
+                  <DashboardTracer onClose={() => setShowDashboardTracer(false)} />
               )}
 
               {/* WebM Recorder Settings Modal (Drag UP from [REC] or CFG in Menu) */}
@@ -2731,8 +2749,8 @@ const GameInterface = () => {
                               </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 text-green-400">
-                              <span>SOURCE</span>
+                          <div className="flex items-center justify-center gap-2 text-green-400">
+                              <span>SOURCE:</span>
                               <button
                                   className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
                                   onClick={() =>
@@ -2745,8 +2763,8 @@ const GameInterface = () => {
                               </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 text-green-400">
-                              <span>FRAME RATE</span>
+                          <div className="flex items-center justify-center gap-2 text-green-400">
+                              <span>FRAME RATE:</span>
                               <button
                                   className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
                                   onClick={() =>
@@ -2759,8 +2777,8 @@ const GameInterface = () => {
                               </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 text-green-400">
-                              <span>RESOLUTION</span>
+                          <div className="flex items-center justify-center gap-2 text-green-400">
+                              <span>RESOLUTION:</span>
                               <button
                                   className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
                                   disabled={recorderSettings.source === 'SCREEN'}
@@ -2778,8 +2796,8 @@ const GameInterface = () => {
                               </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 text-green-400">
-                              <span>BITRATE</span>
+                          <div className="flex items-center justify-center gap-2 text-green-400">
+                              <span>BITRATE:</span>
                               <button
                                   className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
                                   onClick={() =>
@@ -2797,8 +2815,8 @@ const GameInterface = () => {
                               </button>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 text-green-400">
-                              <span>AUDIO</span>
+                          <div className="flex items-center justify-center gap-2 text-green-400">
+                              <span>AUDIO:</span>
                               <button
                                   className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
                                   onClick={() =>

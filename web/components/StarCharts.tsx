@@ -2,7 +2,14 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useGame } from '../context/GameContext';
 import { GalaxySeed, Screen, View } from '../types';
-import { name_planet, waggle_galaxy, calc_distance, capitalise_name } from '../utils/planet';
+import {
+  name_planet,
+  waggle_galaxy,
+  calc_distance,
+  capitalise_name,
+  chartScaleToZoomRatio,
+  chartZoomRatioToScale,
+} from '../utils/planet';
 import { getActiveUnlockedNavalIntel } from '../utils/missions';
 
 // High-DPI multiplier for crisp canvas rendering while preserving 1:1 square pixels
@@ -48,6 +55,9 @@ const getZoomBounds = (width: number, height: number) => {
 export const StarChartView = ({ type }: ChartProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const zoomTrackRef = useRef<HTMLDivElement>(null);
+  const zoomDragPointerIdRef = useRef<number | null>(null);
+  const [isZoomDragging, setIsZoomDragging] = useState(false);
   const {
     commander,
     view,
@@ -223,6 +233,94 @@ export const StarChartView = ({ type }: ChartProps) => {
       ));
   }, [canvasDims, clampOffset, dockedPlanet]);
 
+  const applyZoom = useCallback((rawNextYScale: number, anchorX: number, anchorY: number) => {
+    const { yScale: currentYScale, offset: currentOffset, canvasDims: dims, type: currentType } = viewStateRef.current;
+    const bounds = getZoomBounds(dims.width, dims.height);
+    const nextYScale = Math.max(bounds.minYScale, Math.min(bounds.maxYScale, rawNextYScale));
+
+    if (Math.abs(nextYScale - currentYScale) < 0.0001) return;
+
+    const ratio = nextYScale / currentYScale;
+    const targetOffsetX = anchorX - (anchorX - currentOffset.x) * ratio;
+    const targetOffsetY = anchorY - (anchorY - currentOffset.y) * ratio;
+    const nextOffset = clampOffset(targetOffsetX, targetOffsetY, nextYScale, dims);
+
+    hasUserZoomedRef.current = true;
+    setYScale(nextYScale);
+    setOffset(nextOffset);
+
+    if (currentType === 'GALACTIC' && nextYScale >= bounds.shortRangeThreshold) {
+      skipNextResetRef.current = true;
+      setScreen(Screen.SHORT_RANGE_CHART);
+    } else if (currentType === 'SHORT_RANGE' && nextYScale < bounds.shortRangeThreshold) {
+      skipNextResetRef.current = true;
+      setScreen(Screen.GALACTIC_CHART);
+    }
+  }, [clampOffset, setScreen]);
+
+  const updateZoomFromClientY = useCallback((clientY: number) => {
+    const track = zoomTrackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.height <= 0) return;
+
+    // Top of track = 1.0 (max zoom in), bottom of track = 0.0 (max zoom out)
+    const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+    const dims = viewStateRef.current.canvasDims;
+    const bounds = getZoomBounds(dims.width, dims.height);
+    const nextYScale = chartZoomRatioToScale(ratio, bounds.minYScale, bounds.maxYScale);
+    applyZoom(nextYScale, dims.width / 2, dims.height / 2);
+  }, [applyZoom]);
+
+  const handleZoomPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    zoomDragPointerIdRef.current = e.pointerId;
+    setIsZoomDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture rejection in restricted WebViews
+    }
+    updateZoomFromClientY(e.clientY);
+  };
+
+  const handleZoomPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoomDragPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    e.preventDefault();
+    updateZoomFromClientY(e.clientY);
+  };
+
+  const handleZoomPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoomDragPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    zoomDragPointerIdRef.current = null;
+    setIsZoomDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleZoomKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const dims = viewStateRef.current.canvasDims;
+    const bounds = getZoomBounds(dims.width, dims.height);
+    const currentRatio = chartScaleToZoomRatio(viewStateRef.current.yScale, bounds.minYScale, bounds.maxYScale);
+    let nextRatio: number | null = null;
+    if (e.key === 'ArrowUp' || e.key === '+') nextRatio = Math.min(1, currentRatio + 0.08);
+    else if (e.key === 'ArrowDown' || e.key === '-') nextRatio = Math.max(0, currentRatio - 0.08);
+    else if (e.key === 'Home') nextRatio = 0;
+    else if (e.key === 'End') nextRatio = 1;
+    if (nextRatio === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    applyZoom(chartZoomRatioToScale(nextRatio, bounds.minYScale, bounds.maxYScale), dims.width / 2, dims.height / 2);
+  };
+
   // Smooth mouse-wheel zoom anchored to cursor, transitioning seamlessly between F5 and F6
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -234,41 +332,22 @@ export const StarChartView = ({ type }: ChartProps) => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
 
-      const { yScale: currentYScale, offset: currentOffset, canvasDims: dims, type: currentType } = viewStateRef.current;
-      const bounds = getZoomBounds(dims.width, dims.height);
-
+      const { yScale: currentYScale, canvasDims: dims } = viewStateRef.current;
       const clampedDeltaY = Math.max(-150, Math.min(150, e.deltaY));
       const zoomFactor = Math.exp(-clampedDeltaY * 0.0022);
-      const nextYScale = Math.max(bounds.minYScale, Math.min(bounds.maxYScale, currentYScale * zoomFactor));
-
-      if (Math.abs(nextYScale - currentYScale) < 0.0001) return;
+      const nextYScale = currentYScale * zoomFactor;
 
       const scaleXRatio = dims.width / rect.width;
       const scaleYRatio = dims.height / rect.height;
       const mouseX = (e.clientX - rect.left) * scaleXRatio;
       const mouseY = (e.clientY - rect.top) * scaleYRatio;
 
-      const ratio = nextYScale / currentYScale;
-      const targetOffsetX = mouseX - (mouseX - currentOffset.x) * ratio;
-      const targetOffsetY = mouseY - (mouseY - currentOffset.y) * ratio;
-      const nextOffset = clampOffset(targetOffsetX, targetOffsetY, nextYScale, dims);
-
-      hasUserZoomedRef.current = true;
-      setYScale(nextYScale);
-      setOffset(nextOffset);
-
-      if (currentType === 'GALACTIC' && nextYScale >= bounds.shortRangeThreshold) {
-        skipNextResetRef.current = true;
-        setScreen(Screen.SHORT_RANGE_CHART);
-      } else if (currentType === 'SHORT_RANGE' && nextYScale < bounds.shortRangeThreshold) {
-        skipNextResetRef.current = true;
-        setScreen(Screen.GALACTIC_CHART);
-      }
+      applyZoom(nextYScale, mouseX, mouseY);
     };
 
     canvas.addEventListener('wheel', handleWheel, { passive: false });
     return () => canvas.removeEventListener('wheel', handleWheel);
-  }, [clampOffset, setScreen]);
+  }, [applyZoom]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -565,6 +644,14 @@ export const StarChartView = ({ type }: ChartProps) => {
     255 * yScale * 2 > canvasDims.width - GALACTIC_PADDING * 2 + 0.5 ||
     255 * yScale > canvasDims.height - GALACTIC_PADDING * 2 + 0.5;
 
+  const zoomBounds = getZoomBounds(canvasDims.width, canvasDims.height);
+  const zoomRatio = chartScaleToZoomRatio(yScale, zoomBounds.minYScale, zoomBounds.maxYScale);
+  const thresholdRatio = chartScaleToZoomRatio(
+    zoomBounds.shortRangeThreshold,
+    zoomBounds.minYScale,
+    zoomBounds.maxYScale
+  );
+
   return (
     <div className="w-full h-full relative bg-black font-mono text-[24px] leading-none flex flex-col">
         {/* Header */}
@@ -607,6 +694,51 @@ export const StarChartView = ({ type }: ChartProps) => {
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleEnd}
             />
+
+            {/* Left-edge vertical zoom slider (line + draggable dot matching full wheel range) */}
+            <div
+                role="slider"
+                tabIndex={0}
+                aria-label="Chart zoom"
+                aria-orientation="vertical"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(zoomRatio * 100)}
+                data-testid="chart_zoom_slider"
+                onPointerDown={handleZoomPointerDown}
+                onPointerMove={handleZoomPointerMove}
+                onPointerUp={handleZoomPointerEnd}
+                onPointerCancel={handleZoomPointerEnd}
+                onLostPointerCapture={handleZoomPointerEnd}
+                onKeyDown={handleZoomKeyDown}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                style={{ touchAction: 'none' }}
+                className="absolute left-0 top-0 bottom-0 w-9 z-10 flex flex-col items-center justify-between py-2 select-none touch-none cursor-ns-resize focus:outline-none group"
+                title="Slide to zoom chart (matches mouse wheel)"
+            >
+                <span className="text-[12px] leading-none text-green-400/90 font-bold pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">+</span>
+                <div ref={zoomTrackRef} className="relative flex-1 w-full my-1.5 pointer-events-none">
+                    {/* Vertical track line */}
+                    <div className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-[2px] rounded-full bg-green-500/75 shadow-[0_0_4px_rgba(0,0,0,0.95)]" />
+                    {/* Subtle Galactic <-> Short Range transition tick */}
+                    <div
+                        style={{ bottom: `${(thresholdRatio * 100).toFixed(2)}%` }}
+                        className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-[10px] h-[2px] bg-green-400/80 shadow-[0_0_3px_rgba(0,0,0,0.95)]"
+                    />
+                    {/* Draggable zoom dot */}
+                    <div
+                        style={{ bottom: `${(zoomRatio * 100).toFixed(2)}%` }}
+                        className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 rounded-full border border-black transition-transform ${
+                            isZoomDragging
+                                ? 'w-4 h-4 bg-yellow-200 scale-110 shadow-[0_0_8px_rgba(254,240,138,0.95)]'
+                                : 'w-3 h-3 bg-yellow-400 shadow-[0_0_6px_rgba(250,204,21,0.85)] group-hover:scale-110 group-focus-visible:ring-2 group-focus-visible:ring-yellow-300'
+                        }`}
+                    />
+                </div>
+                <span className="text-[12px] leading-none text-green-400/90 font-bold pointer-events-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">−</span>
+            </div>
         </div>
         
         {/* Search Overlay */}
