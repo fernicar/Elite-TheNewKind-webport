@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, Rea
 import {
   Commander, GalaxySeed, Screen, View, PlanetData, StockItem, Unit, Equipment, LaserType,
   FlightState, FlightMode, UniverseObject, Matrix3, ShipType, Star, FLG_DEAD, FLG_REMOVE,
-  FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, FLG_HAS_ECM, Condition, FLG_HOSTILE, Vector3
+  FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, FLG_HAS_ECM, FLG_CLOAKED, Condition, FLG_HOSTILE, Vector3
 } from '../types';
 import { INITIAL_COMMANDER, INITIAL_SEED } from '../constants';
 import { generate_planet_data, find_planet, name_planet, calc_distance, waggle_galaxy, next_galaxy } from '../utils/planet';
@@ -23,12 +23,14 @@ import {
   evaluate_jump_warp, jump_warp, LOCAL_BUBBLE_RADIUS,
   FORGIVING_LANDING_MAX_SPEED, FORGIVING_LANDING_SLOT_DOT_MAX,
   DOCKING_PERMISSION_RANGE, STATION_PROXIMITY_RANGE,
-  corrupt_witchspace_planet, should_trigger_witchspace, compute_witchspace_safe_fuel
+  corrupt_witchspace_planet, should_trigger_witchspace, compute_witchspace_safe_fuel,
+  step_hyperspace_countdown, should_tick_hyperspace_countdown, get_hyperspace_start_countdown
 } from '../utils/space';
 import {
   tactics, random_encounter, check_target, missile_tactics, scoop_item, explode_object,
   make_angry, evaluate_fuel_scoop, LASER_OVERHEAT_TEMP, PASSIVE_SUN_SCOOP_MIN_TEMP, MAX_FUEL_LEVEL,
-  LEGAL_FUGITIVE_VIPER_PENALTY, create_thargoid, INITIAL_FLAGS, WITCHSPACE_MAX_SWARM,
+  LEGAL_FUGITIVE_VIPER_PENALTY, create_thargoid, create_cougar, INITIAL_FLAGS, WITCHSPACE_MAX_SWARM,
+  CLOAK_ENERGY_DRAIN_PER_TICK, CLOAK_MIN_ENERGY,
   calculateKillScoreAward, didCrossRankMilestone, evaluateLaserDamage
 } from '../utils/swat';
 import { auto_pilot_ship } from '../utils/pilot';
@@ -113,6 +115,11 @@ interface GameState {
   stationNearby: boolean;
   witchspace: boolean;
   witchspaceWarningOpen: boolean;
+  cloaked: boolean;
+  hyperReady: boolean;
+  hyperCountdown: number;
+  hyperGalactic: boolean;
+  hyperTargetName: string;
   chartResetCounter: number;
   settings: GameSettings;
   controls: ControlsConfig;
@@ -153,6 +160,7 @@ interface GameContextType extends GameState {
   cheatAddCredits: () => void;
   cheatMaxFuel: () => void;
   cheatSpawnThargoid: () => void;
+  cheatSpawnCougar: () => void;
   cheatToggleInvincible: () => void;
   cheatRefillShields: () => void;
   cheatMaxMissiles: () => void;
@@ -189,6 +197,7 @@ interface GameContextType extends GameState {
   unarmMissile: () => void;
   activateECM: () => void;
   activateFuelScoop: () => void;
+  toggleCloak: () => void;
 
   // Flight Controls
   setSpeed: (speed: number) => void;
@@ -289,6 +298,19 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   const witchspaceRef = useRef<boolean>(false);
   const [witchspaceWarningOpen, setWitchspaceWarningOpen] = useState<boolean>(false);
   const witchspaceWarningOpenRef = useRef<boolean>(false);
+  const [cloaked, setCloaked] = useState<boolean>(false);
+  const cloakedRef = useRef<boolean>(false);
+  const [hyperReady, setHyperReady] = useState<boolean>(false);
+  const hyperReadyRef = useRef<boolean>(false);
+  const [hyperCountdown, setHyperCountdown] = useState<number>(0);
+  const hyperCountdownRef = useRef<number>(0);
+  const [hyperGalactic, setHyperGalactic] = useState<boolean>(false);
+  const hyperGalacticRef = useRef<boolean>(false);
+  const [hyperTargetName, setHyperTargetName] = useState<string>('');
+  const hyperSubTicksRef = useRef<number>(0);
+  const hyperTargetPlanetRef = useRef<GalaxySeed>(initialDockedPlanet);
+  const completeHyperspaceRef = useRef<(targetPlanet: GalaxySeed) => void>(() => {});
+  const completeGalacticHyperspaceRef = useRef<(ignoreDrive: boolean) => void>(() => {});
   const [chartResetCounter, setChartResetCounter] = useState<number>(0);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettingsFromStorage());
   const [controls, setControls] = useState<ControlsConfig>(() => loadControlsFromStorage());
@@ -429,6 +451,30 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     setWitchspace(active);
   }, []);
 
+  const clearCloak = useCallback(() => {
+    if (cloakedRef.current) {
+      cloakedRef.current = false;
+      setCloaked(false);
+    }
+  }, []);
+
+  const clearHyperCountdown = useCallback(() => {
+    hyperSubTicksRef.current = 0;
+    if (hyperReadyRef.current) {
+      hyperReadyRef.current = false;
+      setHyperReady(false);
+    }
+    if (hyperCountdownRef.current !== 0) {
+      hyperCountdownRef.current = 0;
+      setHyperCountdown(0);
+    }
+    if (hyperGalacticRef.current) {
+      hyperGalacticRef.current = false;
+      setHyperGalactic(false);
+    }
+    setHyperTargetName('');
+  }, []);
+
   const dismissWitchspaceWarning = useCallback((dontShowAgain: boolean = false) => {
     if (dontShowAgain) {
       updateSettings({ hideWitchspaceWarning: true });
@@ -514,6 +560,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
   const dock = useCallback(() => {
     soundManager.play(Snd.DOCK);
+    clearCloak();
+    clearHyperCountdown();
     setAutoPilot(false);
     setDockingPermission(false);
     soundManager.stopMusic();
@@ -568,7 +616,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       setCondition(Condition.DOCKED);
       syncCanDriveJump(false);
     });
-  }, [dockedPlanet, checkMissions, startBreakPattern, syncCanDriveJump, updateWitchspace]);
+  }, [dockedPlanet, checkMissions, startBreakPattern, syncCanDriveJump, updateWitchspace, clearCloak, clearHyperCountdown]);
 
   const handleCombatKillCredit = useCallback((_idx: number, obj: UniverseObject) => {
     const curCmdr = commanderRef.current;
@@ -580,13 +628,18 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     );
     const nextScore = prevScore + deltaScore;
     const isConstrictor = obj.type === ShipType.CONSTRICTOR;
+    const isCougar = obj.type === ShipType.COUGAR;
+    const salvagedCloak = isCougar && !curCmdr.equipment.includes(Equipment.CLOAKING_DEVICE);
     const nextMission = isConstrictor ? 2 : curCmdr.mission;
 
-    if (deltaScore > 0 || isConstrictor) {
+    if (deltaScore > 0 || isConstrictor || salvagedCloak) {
       const updatedCmdr: Commander = {
         ...curCmdr,
         score: nextScore,
         mission: nextMission,
+        equipment: salvagedCloak
+          ? [...curCmdr.equipment, Equipment.CLOAKING_DEVICE]
+          : curCmdr.equipment,
       };
       commanderRef.current = updatedCmdr;
       setCommander(updatedCmdr);
@@ -610,7 +663,15 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     const nextRank = getCommanderRating(nextScore);
     const rankedUp = deltaScore > 0 && nextRank !== prevRank;
 
-    if (isConstrictor && hitMilestone) {
+    if (salvagedCloak) {
+      soundManager.play(Snd.BEEP);
+      showTimedMessage(
+        hitMilestone
+          ? 'RIGHT ON COMMANDER!\nCLOAKING DEVICE SALVAGED! [K]'
+          : 'CLOAKING DEVICE SALVAGED!\nPRESS [K] TO TOGGLE',
+        3600
+      );
+    } else if (isConstrictor && hitMilestone) {
       soundManager.play(Snd.BEEP);
       showTimedMessage('RIGHT ON COMMANDER!\nCONSTRICTOR DESTROYED', 3200);
     } else if (isConstrictor) {
@@ -626,6 +687,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   }, [showTimedMessage]);
 
   const triggerGameOver = useCallback(() => {
+    clearCloak();
+    clearHyperCountdown();
     updateWitchspace(false);
     witchspaceWarningOpenRef.current = false;
     setWitchspaceWarningOpen(false);
@@ -663,7 +726,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       debris.velocity = (rand255() & 7) + 2;
       universeRef.current.push(debris);
     }
-  }, []);
+  }, [clearCloak, clearHyperCountdown, updateWitchspace]);
 
   const getActiveViewLaser = useCallback((screen: Screen, cmdr: Commander): LaserType => {
     switch (screen) {
@@ -1228,6 +1291,17 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
             });
           }
 
+          // 2.1 Player Cloaking Device energy drain
+          if (cloakedRef.current) {
+            energy = Math.max(0, energy - CLOAK_ENERGY_DRAIN_PER_TICK);
+            if (energy <= CLOAK_MIN_ENERGY) {
+              cloakedRef.current = false;
+              setCloaked(false);
+              showTimedMessage('CLOAK OFFLINE — LOW ENERGY', 1800);
+              soundManager.play(Snd.BOOP);
+            }
+          }
+
           for (let i = 0; i < universeRef.current.length; i++) {
             if (universeRef.current[i].type === ShipType.MISSILE) {
               missile_tactics(i, universeRef.current, ecmActiveRef.current > 0, {
@@ -1244,6 +1318,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
             } else {
               tactics(i, universeRef.current, mcount, commanderRef.current.legalStatus, {
                 ecmActive: ecmActiveRef.current > 0,
+                playerCloaked: cloakedRef.current,
                 onIncomingMissile: () => {
                   showTimedMessage('INCOMING MISSILE', 2000);
                   soundManager.play(Snd.BEEP);
@@ -1258,6 +1333,39 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
             ecmActiveRef.current = nextEcm;
             setEcmActive(nextEcm);
             energy = Math.max(0, energy - 0.5);
+          }
+
+          // 2.3 Hyperspace Countdown (space.c:countdown_hyperspace)
+          if (hyperReadyRef.current) {
+            hyperSubTicksRef.current += 1;
+            if (
+              should_tick_hyperspace_countdown(
+                settingsRef.current.hyperCountdown,
+                mcount,
+                hyperSubTicksRef.current
+              )
+            ) {
+              hyperSubTicksRef.current = 0;
+              const step = step_hyperspace_countdown(hyperCountdownRef.current);
+              if (step.complete) {
+                const isGal = hyperGalacticRef.current;
+                const lockedTarget = hyperTargetPlanetRef.current;
+                clearHyperCountdown();
+                if (isGal) {
+                  completeGalacticHyperspaceRef.current(false);
+                } else {
+                  completeHyperspaceRef.current(lockedTarget);
+                }
+                gameLoopRef.current = requestAnimationFrame(updateGame);
+                return;
+              } else {
+                hyperCountdownRef.current = step.nextCountdown;
+                setHyperCountdown(step.nextCountdown);
+                if (step.nextCountdown <= 3 && step.nextCountdown > 0) {
+                  soundManager.play(Snd.BEEP);
+                }
+              }
+            }
           }
 
           // 3. Cleanup Removed/Far Objects (stations despawn > 57344 per space.c:658)
@@ -1459,7 +1567,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
     gameLoopRef.current = requestAnimationFrame(updateGame);
     return () => cancelAnimationFrame(gameLoopRef.current);
-  }, [dock, fireLaser, showTimedMessage, syncCanDriveJump, triggerGameOver]);
+  }, [dock, fireLaser, showTimedMessage, syncCanDriveJump, triggerGameOver, clearHyperCountdown]);
 
   // Actions
   const setScreen = useCallback((screen: Screen) => {
@@ -1706,6 +1814,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     try {
       const saved = await loadCommanderFromDB('JAMESON');
       if (saved) {
+        clearCloak();
+        clearHyperCountdown();
         updateWitchspace(false);
         witchspaceWarningOpenRef.current = false;
         setWitchspaceWarningOpen(false);
@@ -1785,6 +1895,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       // Ignore IndexedDB failure in restricted WebViews
     }
 
+    clearCloak();
+    clearHyperCountdown();
     updateWitchspace(false);
     witchspaceWarningOpenRef.current = false;
     setWitchspaceWarningOpen(false);
@@ -1814,6 +1926,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   }, [importSaveJson]);
 
   const resetGame = () => {
+    clearCloak();
+    clearHyperCountdown();
     updateWitchspace(false);
     witchspaceWarningOpenRef.current = false;
     setWitchspaceWarningOpen(false);
@@ -1857,6 +1971,8 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
   const launch = () => {
     if (view === View.DOCKED) {
+      clearCloak();
+      clearHyperCountdown();
       updateWitchspace(false);
       witchspaceWarningOpenRef.current = false;
       setWitchspaceWarningOpen(false);
@@ -1920,8 +2036,140 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     return true;
   }, [showTimedMessage, syncCanDriveJump]);
 
+  const completeHyperspace = useCallback((targetPlanet: GalaxySeed) => {
+    const originPlanet = dockedPlanetRef.current;
+    const dist = calc_distance(originPlanet, targetPlanet);
+    if (dist === 0 || commanderRef.current.fuel < dist) {
+      showTimedMessage(
+        dist === 0 ? 'HYPERSPACE ABORTED — NO TARGET' : `INSUFFICIENT FUEL (NEED ${(dist / 10).toFixed(1)} LY)`,
+        2200
+      );
+      soundManager.play(Snd.BOOP);
+      return;
+    }
+
+    clearCloak();
+    clearHyperCountdown();
+    safeExitPointerLock();
+    const climbAtJump = flightStateRef.current.climb;
+    heldControlsRef.current.clear();
+    setAutoPilot(false);
+    autoPilotRef.current = false;
+    soundManager.stopMusic();
+    soundManager.play(Snd.HYPERSPACE);
+
+    startBreakPattern('HYPERSPACE', () => {
+      setDockingPermission(false);
+      setTargetIndex(null);
+      targetIndexRef.current = null;
+      setMissileArmed(false);
+      missileArmedRef.current = false;
+
+      const curCmdr = commanderRef.current;
+      const newCommander = { ...curCmdr };
+      newCommander.fuel -= dist;
+      newCommander.legalStatus = Math.floor(curCmdr.legalStatus / 2);
+      newCommander.marketRnd = rand255();
+
+      const misjump = should_trigger_witchspace(climbAtJump, MAX_CLIMB);
+      if (misjump.misjumped) {
+        const corruptedPlanet = corrupt_witchspace_planet(targetPlanet);
+        newCommander.fuel = compute_witchspace_safe_fuel(
+          newCommander.fuel,
+          corruptedPlanet,
+          newCommander.galaxy,
+          MAX_FUEL_LEVEL
+        );
+
+        setCommander(newCommander);
+        commanderRef.current = newCommander;
+        setDockedPlanet(corruptedPlanet);
+        dockedPlanetRef.current = corruptedPlanet;
+        setHyperspacePlanet(corruptedPlanet);
+        updatePlanetData(corruptedPlanet, newCommander);
+        updateWitchspace(true);
+
+        setView(View.FLIGHT);
+        viewRef.current = View.FLIGHT;
+        setCurrentScreen(Screen.FRONT_VIEW);
+        currentScreenRef.current = Screen.FRONT_VIEW;
+
+        const arrivedFlight: FlightState = {
+          ...flightStateRef.current,
+          speed: 12,
+          roll: 0,
+          climb: 0,
+          altitude: 255,
+          cabinTemp: 30,
+        };
+        setFlightState(arrivedFlight);
+        flightStateRef.current = arrivedFlight;
+
+        universeRef.current = [];
+        const swarmCount = (randint() & (WITCHSPACE_MAX_SWARM - 1)) + 1;
+        for (let s = 0; s < swarmCount; s++) {
+          create_thargoid(universeRef.current);
+        }
+        starsRef.current = create_new_stars(true);
+        skyRotMatRef.current = createIdentityMatrix();
+
+        showTimedMessage('WITCHSPACE!\nTHARGOID AMBUSH', 3200);
+        setCondition(Condition.RED);
+        syncCanDriveJump(false);
+
+        if (!settingsRef.current.hideWitchspaceWarning) {
+          witchspaceWarningOpenRef.current = true;
+          setWitchspaceWarningOpen(true);
+        }
+        return;
+      }
+
+      updateWitchspace(false);
+      witchspaceWarningOpenRef.current = false;
+      setWitchspaceWarningOpen(false);
+
+      const jumpHistory = newCommander.jumpHistory ? [...newCommander.jumpHistory] : [];
+      if (jumpHistory.length === 0) {
+        jumpHistory.push({ galaxy: curCmdr.galaxyNumber, d: originPlanet.d, b: originPlanet.b });
+      }
+      jumpHistory.push({ galaxy: newCommander.galaxyNumber, d: targetPlanet.d, b: targetPlanet.b });
+      newCommander.jumpHistory = jumpHistory;
+
+      setCommander(newCommander);
+      commanderRef.current = newCommander;
+      setDockedPlanet(targetPlanet);
+      dockedPlanetRef.current = targetPlanet;
+      updatePlanetData(targetPlanet, newCommander);
+
+      setView(View.FLIGHT);
+      viewRef.current = View.FLIGHT;
+      setCurrentScreen(Screen.FRONT_VIEW);
+      currentScreenRef.current = Screen.FRONT_VIEW;
+
+      const arrivedFlight: FlightState = { ...flightStateRef.current, speed: 12, roll: 0, climb: 0 };
+      setFlightState(arrivedFlight);
+      flightStateRef.current = arrivedFlight;
+
+      universeRef.current = spawn_hyperspace_universe(targetPlanet);
+      starsRef.current = create_new_stars(false);
+      skyRotMatRef.current = createIdentityMatrix();
+
+      showTimedMessage(`HYPERSPACE: ${name_planet(targetPlanet).toUpperCase()}`);
+      setCondition(Condition.GREEN);
+      syncCanDriveJump(false);
+      checkMissions(newCommander, targetPlanet);
+    });
+  }, [checkMissions, clearCloak, clearHyperCountdown, showTimedMessage, startBreakPattern, syncCanDriveJump, updatePlanetData, updateWitchspace]);
+
   const hyperspace = () => {
     if (viewRef.current !== View.FLIGHT) return;
+
+    if (hyperReadyRef.current) {
+      clearHyperCountdown();
+      showTimedMessage('HYPERSPACE ABORTED', 1600);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
 
     const dist = calc_distance(dockedPlanet, hyperspacePlanet);
     if (dist === 0) {
@@ -1929,123 +2177,35 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       soundManager.play(Snd.BOOP);
       return;
     }
-    if (commanderRef.current.fuel >= dist) {
-      safeExitPointerLock();
-      const climbAtJump = flightStateRef.current.climb;
-      heldControlsRef.current.clear();
-      setAutoPilot(false);
-      autoPilotRef.current = false;
-      soundManager.stopMusic();
-      soundManager.play(Snd.HYPERSPACE);
-
-      startBreakPattern('HYPERSPACE', () => {
-        setDockingPermission(false);
-        setTargetIndex(null);
-        targetIndexRef.current = null;
-        setMissileArmed(false);
-        missileArmedRef.current = false;
-
-        const curCmdr = commanderRef.current;
-        const newCommander = { ...curCmdr };
-        newCommander.fuel -= dist;
-        newCommander.legalStatus = Math.floor(curCmdr.legalStatus / 2);
-        newCommander.marketRnd = rand255();
-
-        const misjump = should_trigger_witchspace(climbAtJump, MAX_CLIMB);
-        if (misjump.misjumped) {
-          const corruptedPlanet = corrupt_witchspace_planet(hyperspacePlanet);
-          newCommander.fuel = compute_witchspace_safe_fuel(
-            newCommander.fuel,
-            corruptedPlanet,
-            newCommander.galaxy,
-            MAX_FUEL_LEVEL
-          );
-
-          setCommander(newCommander);
-          commanderRef.current = newCommander;
-          setDockedPlanet(corruptedPlanet);
-          dockedPlanetRef.current = corruptedPlanet;
-          setHyperspacePlanet(corruptedPlanet);
-          updatePlanetData(corruptedPlanet, newCommander);
-          updateWitchspace(true);
-
-          setView(View.FLIGHT);
-          viewRef.current = View.FLIGHT;
-          setCurrentScreen(Screen.FRONT_VIEW);
-          currentScreenRef.current = Screen.FRONT_VIEW;
-
-          const arrivedFlight: FlightState = {
-            ...flightStateRef.current,
-            speed: 12,
-            roll: 0,
-            climb: 0,
-            altitude: 255,
-            cabinTemp: 30,
-          };
-          setFlightState(arrivedFlight);
-          flightStateRef.current = arrivedFlight;
-
-          universeRef.current = [];
-          const swarmCount = (randint() & (WITCHSPACE_MAX_SWARM - 1)) + 1;
-          for (let s = 0; s < swarmCount; s++) {
-            create_thargoid(universeRef.current);
-          }
-          starsRef.current = create_new_stars(true);
-          skyRotMatRef.current = createIdentityMatrix();
-
-          showTimedMessage('WITCHSPACE!\nTHARGOID AMBUSH', 3200);
-          setCondition(Condition.RED);
-          syncCanDriveJump(false);
-
-          if (!settingsRef.current.hideWitchspaceWarning) {
-            witchspaceWarningOpenRef.current = true;
-            setWitchspaceWarningOpen(true);
-          }
-          return;
-        }
-
-        updateWitchspace(false);
-        witchspaceWarningOpenRef.current = false;
-        setWitchspaceWarningOpen(false);
-
-        const jumpHistory = newCommander.jumpHistory ? [...newCommander.jumpHistory] : [];
-        if (jumpHistory.length === 0) {
-          jumpHistory.push({ galaxy: curCmdr.galaxyNumber, d: dockedPlanet.d, b: dockedPlanet.b });
-        }
-        jumpHistory.push({ galaxy: newCommander.galaxyNumber, d: hyperspacePlanet.d, b: hyperspacePlanet.b });
-        newCommander.jumpHistory = jumpHistory;
-
-        setCommander(newCommander);
-        commanderRef.current = newCommander;
-        setDockedPlanet(hyperspacePlanet);
-        dockedPlanetRef.current = hyperspacePlanet;
-        updatePlanetData(hyperspacePlanet, newCommander);
-
-        setView(View.FLIGHT);
-        viewRef.current = View.FLIGHT;
-        setCurrentScreen(Screen.FRONT_VIEW);
-        currentScreenRef.current = Screen.FRONT_VIEW;
-
-        const arrivedFlight: FlightState = { ...flightStateRef.current, speed: 12, roll: 0, climb: 0 };
-        setFlightState(arrivedFlight);
-        flightStateRef.current = arrivedFlight;
-
-        universeRef.current = spawn_hyperspace_universe(hyperspacePlanet);
-        starsRef.current = create_new_stars(false);
-        skyRotMatRef.current = createIdentityMatrix();
-
-        showTimedMessage(`HYPERSPACE: ${name_planet(hyperspacePlanet).toUpperCase()}`);
-        setCondition(Condition.GREEN);
-        syncCanDriveJump(false);
-        checkMissions(newCommander, hyperspacePlanet);
-      });
-    } else {
+    if (commanderRef.current.fuel < dist) {
       showTimedMessage(`INSUFFICIENT FUEL (NEED ${(dist / 10).toFixed(1)} LY)`, 2200);
       soundManager.play(Snd.BOOP);
+      return;
     }
+
+    const startCountdown = get_hyperspace_start_countdown(false, settingsRef.current.hyperCountdown);
+    if (startCountdown <= 0) {
+      completeHyperspace(hyperspacePlanet);
+      return;
+    }
+
+    setAutoPilot(false);
+    autoPilotRef.current = false;
+    soundManager.stopMusic();
+    hyperTargetPlanetRef.current = hyperspacePlanet;
+    setHyperTargetName(name_planet(hyperspacePlanet));
+    hyperGalacticRef.current = false;
+    setHyperGalactic(false);
+    hyperCountdownRef.current = startCountdown;
+    setHyperCountdown(startCountdown);
+    hyperSubTicksRef.current = 0;
+    hyperReadyRef.current = true;
+    setHyperReady(true);
+    soundManager.play(Snd.BEEP);
+    showTimedMessage(`HYPERSPACE — ${name_planet(hyperspacePlanet).toUpperCase()}`, 1800);
   };
 
-  const performGalacticHyperspace = (ignoreDrive: boolean) => {
+  const completeGalacticHyperspace = useCallback((ignoreDrive: boolean) => {
     const curCmdr = commanderRef.current;
     if (!ignoreDrive && !curCmdr.equipment.includes(Equipment.GAL_DRIVE)) {
       showTimedMessage('GALACTIC DRIVE NOT FITTED', 2000);
@@ -2053,9 +2213,12 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
+    clearCloak();
+    clearHyperCountdown();
     safeExitPointerLock();
     heldControlsRef.current.clear();
     setAutoPilot(false);
+    autoPilotRef.current = false;
     setTargetIndex(null);
     targetIndexRef.current = null;
     setMissileArmed(false);
@@ -2078,7 +2241,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       const startPlanet = find_planet(0x60, 0x60, newCommander.galaxy);
       const jumpHistory = newCommander.jumpHistory ? [...newCommander.jumpHistory] : [];
       if (jumpHistory.length === 0) {
-        jumpHistory.push({ galaxy: commanderRef.current.galaxyNumber, d: dockedPlanet.d, b: dockedPlanet.b });
+        jumpHistory.push({ galaxy: commanderRef.current.galaxyNumber, d: dockedPlanetRef.current.d, b: dockedPlanetRef.current.b });
       }
       jumpHistory.push({ galaxy: newCommander.galaxyNumber, d: startPlanet.d, b: startPlanet.b });
       newCommander.jumpHistory = jumpHistory;
@@ -2106,10 +2269,51 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
       setCondition(Condition.GREEN);
       syncCanDriveJump(false);
     });
-  };
+  }, [clearCloak, clearHyperCountdown, showTimedMessage, startBreakPattern, syncCanDriveJump, updatePlanetData, updateWitchspace]);
+
+  useEffect(() => {
+    completeHyperspaceRef.current = completeHyperspace;
+  }, [completeHyperspace]);
+
+  useEffect(() => {
+    completeGalacticHyperspaceRef.current = completeGalacticHyperspace;
+  }, [completeGalacticHyperspace]);
 
   const galacticHyperspace = () => {
-    performGalacticHyperspace(false);
+    if (viewRef.current !== View.FLIGHT) return;
+
+    if (hyperReadyRef.current) {
+      clearHyperCountdown();
+      showTimedMessage('HYPERSPACE ABORTED', 1600);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
+
+    if (!commanderRef.current.equipment.includes(Equipment.GAL_DRIVE)) {
+      showTimedMessage('GALACTIC DRIVE NOT FITTED', 2000);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
+
+    const startCountdown = get_hyperspace_start_countdown(true, settingsRef.current.hyperCountdown);
+    if (startCountdown <= 0) {
+      completeGalacticHyperspace(false);
+      return;
+    }
+
+    setAutoPilot(false);
+    autoPilotRef.current = false;
+    soundManager.stopMusic();
+    setHyperTargetName('Galactic Hyperspace');
+    hyperGalacticRef.current = true;
+    setHyperGalactic(true);
+    hyperCountdownRef.current = startCountdown;
+    setHyperCountdown(startCountdown);
+    hyperSubTicksRef.current = 0;
+    hyperReadyRef.current = true;
+    setHyperReady(true);
+    soundManager.play(Snd.BEEP);
+    showTimedMessage('GALACTIC HYPERSPACE', 1800);
   };
 
   // --- Debug / Cheat Actions ---
@@ -2146,6 +2350,29 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     universeRef.current.push(thargoid);
     soundManager.play(Snd.BEEP);
     showTimedMessage('THARGOID INCOMING!', 1800);
+  };
+
+  const cheatSpawnCougar = () => {
+    if (viewRef.current !== View.FLIGHT) {
+      soundManager.play(Snd.BOOP);
+      showTimedMessage('LAUNCH FIRST TO SPAWN', 1600);
+      return;
+    }
+    const spawnedIdx = create_cougar(universeRef.current);
+    if (spawnedIdx === -1) {
+      soundManager.play(Snd.BOOP);
+      showTimedMessage('COUGAR ALREADY IN SECTOR', 1600);
+      return;
+    }
+    const cougar = universeRef.current[spawnedIdx];
+    cougar.location.x = (rand255() & 127) - 64;
+    cougar.location.y = (rand255() & 63) - 32;
+    cougar.location.z = 920;
+    cougar.distance = Math.sqrt(
+      cougar.location.x ** 2 + cougar.location.y ** 2 + cougar.location.z ** 2
+    );
+    soundManager.play(Snd.BEEP);
+    showTimedMessage('CLOAKED COUGAR DETECTED!', 2200);
   };
 
   const cheatToggleInvincible = () => {
@@ -2246,7 +2473,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const cheatGalacticJump = () => {
-    performGalacticHyperspace(true);
+    completeGalacticHyperspace(true);
   };
 
   const cheatSetEliteRank = () => {
@@ -2357,6 +2584,11 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
 
   const toggleAutoPilot = () => {
     if (view === View.DOCKED) return;
+    if (hyperReadyRef.current) {
+      showTimedMessage('AUTOPILOT BLOCKED — JUMPING', 1600);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
     if (!commander.equipment.includes(Equipment.DOCK_COMP)) {
       showTimedMessage('NOT FITTED');
       return;
@@ -2412,7 +2644,9 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         obj.type !== ShipType.PLANET &&
         obj.type !== ShipType.SUN &&
         obj.type !== ShipType.CORIOLIS &&
-        obj.type !== ShipType.DODEC
+        obj.type !== ShipType.DODEC &&
+        obj.type !== ShipType.CONSTRICTOR &&
+        obj.type !== ShipType.COUGAR
       ) {
         explode_object(idx, universeRef.current, handleCombatKillCredit);
       }
@@ -2537,12 +2771,40 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [showTimedMessage]);
 
+  const toggleCloak = useCallback(() => {
+    if (viewRef.current !== View.FLIGHT) return;
+    if (!commanderRef.current.equipment.includes(Equipment.CLOAKING_DEVICE)) {
+      showTimedMessage('CLOAKING DEVICE NOT FITTED', 1800);
+      soundManager.play(Snd.BOOP);
+      return;
+    }
+    if (!cloakedRef.current) {
+      if (flightStateRef.current.energy <= CLOAK_MIN_ENERGY) {
+        showTimedMessage('LOW ENERGY — CLOAK UNAVAILABLE', 1800);
+        soundManager.play(Snd.BOOP);
+        return;
+      }
+      cloakedRef.current = true;
+      setCloaked(true);
+      soundManager.play(Snd.BEEP);
+      showTimedMessage('CLOAK ENGAGED', 1500);
+    } else {
+      cloakedRef.current = false;
+      setCloaked(false);
+      soundManager.play(Snd.BEEP);
+      showTimedMessage('CLOAK DISENGAGED', 1500);
+    }
+  }, [showTimedMessage]);
+
   const lockHostileTarget = useCallback(() => {
     if (viewRef.current !== View.FLIGHT || autoPilotRef.current) return;
     const univ = universeRef.current;
 
     const isLiveObject = (o: UniverseObject) =>
-      o.type > 0 && o.type !== ShipType.MISSILE && !(o.flags & FLG_DEAD);
+      o.type > 0 &&
+      o.type !== ShipType.MISSILE &&
+      !(o.flags & FLG_DEAD) &&
+      (!(o.flags & FLG_CLOAKED) || Boolean(o.flags & FLG_FIRING));
     const isHostile = (o: UniverseObject) =>
       isLiveObject(o) && Boolean(o.flags & (FLG_ANGRY | FLG_HOSTILE));
 
@@ -2799,6 +3061,11 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         stationNearby,
         witchspace,
         witchspaceWarningOpen,
+        cloaked,
+        hyperReady,
+        hyperCountdown,
+        hyperGalactic,
+        hyperTargetName,
         chartResetCounter,
         settings,
         controls,
@@ -2832,6 +3099,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         cheatAddCredits,
         cheatMaxFuel,
         cheatSpawnThargoid,
+        cheatSpawnCougar,
         cheatToggleInvincible,
         cheatRefillShields,
         cheatMaxMissiles,
@@ -2864,6 +3132,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         unarmMissile,
         activateECM,
         activateFuelScoop,
+        toggleCloak,
         setSpeed,
         increaseSpeed,
         decreaseSpeed,

@@ -16,7 +16,7 @@ import {
   formatBinding,
   normalizeKeyEvent,
 } from '../utils/controls';
-import { FONT_STYLE_LABELS, SCANLINE_LABELS } from '../utils/storage';
+import { FONT_STYLE_LABELS, HYPER_COUNTDOWN_LABELS, SCANLINE_LABELS } from '../utils/storage';
 import {
   getInferredRuleBook,
   getLiveConstantsGroups,
@@ -76,6 +76,9 @@ export const CommanderStatusView = () => {
           )}
           {commander.equipment.includes(Equipment.DOCK_COMP) && <li>Docking Computers</li>}
           {commander.equipment.includes(Equipment.GAL_DRIVE) && <li>Galactic Hyperdrive</li>}
+          {commander.equipment.includes(Equipment.CLOAKING_DEVICE) && (
+            <li className="text-cyan-300 font-bold">Cloaking Device</li>
+          )}
           
           {commander.frontLaser !== LaserType.NONE && <li>Front {getLaserName(commander.frontLaser)}</li>}
           {commander.rearLaser !== LaserType.NONE && <li>Rear {getLaserName(commander.rearLaser)}</li>}
@@ -534,6 +537,7 @@ export const OptionsView = () => {
     combatKillScore,
     debrisKillScore,
     showKillScorePopups,
+    hyperCountdown,
   } = settings;
   const [selectedRow, setSelectedRow] = useState(0);
 
@@ -551,8 +555,9 @@ export const OptionsView = () => {
   const scanlinesOpts = SCANLINE_LABELS;
   const witchspaceAlertOpts = ["On", "Hidden"];
   const killPopupOpts = ["Off", "On"];
+  const hyperCountdownOpts = HYPER_COUNTDOWN_LABELS;
 
-  const numSettings = 18;
+  const numSettings = 19;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
@@ -587,6 +592,7 @@ export const OptionsView = () => {
           if (selectedRow === 15) updateSettings({ combatKillScore: Math.min(10, combatKillScore + 1) });
           if (selectedRow === 16) updateSettings({ debrisKillScore: Math.min(10, debrisKillScore + 1) });
           if (selectedRow === 17 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showKillScorePopups: !showKillScorePopups });
+          if (selectedRow === 18 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
           if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
@@ -607,6 +613,7 @@ export const OptionsView = () => {
           if (selectedRow === 15) updateSettings({ combatKillScore: Math.max(0, combatKillScore - 1) });
           if (selectedRow === 16) updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
           if (selectedRow === 17 && e.key === 'ArrowLeft') updateSettings({ showKillScorePopups: !showKillScorePopups });
+          if (selectedRow === 18 && e.key === 'ArrowLeft') updateSettings({ hyperCountdown: (hyperCountdown - 1 + hyperCountdownOpts.length) % hyperCountdownOpts.length });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -631,6 +638,7 @@ export const OptionsView = () => {
     combatKillScore,
     debrisKillScore,
     showKillScorePopups,
+    hyperCountdown,
     updateSettings,
     graphicsOpts.length,
     antiAliasOpts.length,
@@ -640,6 +648,7 @@ export const OptionsView = () => {
     heatMapInfoOpts.length,
     fontStyleOpts.length,
     scanlinesOpts.length,
+    hyperCountdownOpts.length,
   ]);
 
   return (
@@ -809,6 +818,11 @@ export const OptionsView = () => {
         <div className={`flex justify-between cursor-pointer ${selectedRow === 17 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(17); updateSettings({ showKillScorePopups: !showKillScorePopups }); }}>
             <span>Kill +Score Popup:</span>
             <span>{killPopupOpts[showKillScorePopups ? 1 : 0]}</span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 18 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(18); updateSettings({ hyperCountdown: (hyperCountdown + 1) % hyperCountdownOpts.length }); }}>
+            <span>Hyper Countdown:</span>
+            <span>{hyperCountdownOpts[hyperCountdown] ?? hyperCountdownOpts[1]}</span>
         </div>
       </div>
     </div>
@@ -1055,7 +1069,8 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       },
       { code: 'SPD+/SPD-', name: 'THROTTLE GESTURE', badgeColor: 'text-blue-400', desc: 'Tap for +2 or -2 speed. Hold and drag up or down to scrub smoothly to any speed (0-40).' },
       { code: 'LOCK/TRCK', name: 'TARGET & MISSILE', badgeColor: 'text-amber-400', desc: 'In Battle mode tap LOCK to lock a hostile & arm a missile (slide up to track object). In Landing mode tap TRCK to cycle canisters, alloys, rocks, pods, and stations.' },
-      { code: 'UNM/HYPR/DJMP', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Available in both Battle and Landing modes. Clears targets, triggers HYPR when a planet is selected, GLXY for galactic jump, or DJMP (Drive Jump, J). Pressing any locked button explains the exact blocker.' },
+      { code: 'UNM/HYPR/ABRT', name: 'CLEAR / JUMP', badgeColor: 'text-amber-400', desc: 'Available in both Battle and Landing modes. Clears targets, starts Hyperspace Countdown (15 Sec default, Classic ~4.5s, or Instant in F11 Options), shows ABRT to cancel mid-countdown, GLXY for galactic jump, or DJMP (Drive Jump, J).' },
+      { code: 'CLOAK (K)', name: 'CLOAKING DEVICE', badgeColor: 'text-cyan-400', desc: 'Salvaged by destroying the rare Cloaked Cougar (Military Laser only; immune to Energy Bombs). Press K in flight to hide from Police and enemy fire while energy drains.' },
       { code: 'SCOP', name: 'FUEL SCOOP', badgeColor: 'text-cyan-400', desc: 'In Landing mode, scoop locked canisters/alloys or skim solar fuel near a star. Pressing SCOP checks Fuel Scoops device, target/star proximity, cargo hold space, and alignment in order.' },
       { code: 'FIRE/PERM/ESCP', name: 'ACTION SLOT', badgeColor: 'text-red-400', desc: 'In Battle mode hold FIRE for lasers or drag up to drop an Energy Bomb. In Landing mode shows PERM/OK (or DOCK/STOP) when a station is selected or nearby, else Escape Pod (ESCP).' },
       { code: 'RETICLE', name: 'TARGET BRACKETS', badgeColor: 'text-cyan-400', desc: 'Scales with distance so station brackets stay outside the slot. Off-screen targets show an edge directional arrow.' },

@@ -8,7 +8,7 @@
 
 import {
   UniverseObject, ShipType, Screen, FlightState, FlightMode, Matrix3, Vector3,
-  FLG_DEAD, FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, FLG_POLICE
+  FLG_DEAD, FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, FLG_POLICE, FLG_CLOAKED
 } from '../../types';
 import { SHIP_MODELS_3D } from '../../data/shipModels3D';
 import { SHIP_DATA } from '../../data/shipData';
@@ -186,6 +186,7 @@ export class WebGL2Renderer {
       uAtlas: gl.getUniformLocation(this.shipProg, 'uAtlas'),
       uAtlasMask: gl.getUniformLocation(this.shipProg, 'uAtlasMask'),
       uUseAtlas: gl.getUniformLocation(this.shipProg, 'uUseAtlas'),
+      uCloakAlpha: gl.getUniformLocation(this.shipProg, 'uCloakAlpha'),
     };
     this.uLine = {
       uTransform: gl.getUniformLocation(this.lineProg, 'uTransform'),
@@ -864,19 +865,37 @@ export class WebGL2Renderer {
       if (mesh.doubleSided) gl.disable(gl.CULL_FACE);
       else gl.enable(gl.CULL_FACE);
 
+      const isCloaked = (obj.flags & FLG_CLOAKED) !== 0;
+      const isFiring = (obj.flags & FLG_FIRING) !== 0;
+      // Deterministic cloak shimmer pulse: briefly brightens while firing so combat remains readable
+      const cloakWave =
+        0.5 +
+        0.32 * Math.sin(params.timeSec * 9.5 + obj.type * 1.7) +
+        0.18 * Math.sin(params.timeSec * 23.0 - obj.location.z * 0.004);
+      const cloakAlpha = isCloaked
+        ? Math.max(0.06, Math.min(isFiring ? 0.78 : 0.56, isFiring ? 0.48 + cloakWave * 0.34 : cloakWave * 0.58 - 0.05))
+        : 1.0;
+
       if (isWireframe) {
-        // Pass 4a: Solid black occlusion into Z-buffer (with polygon offset so front edges never z-fight!)
-        gl.enable(gl.POLYGON_OFFSET_FILL);
-        gl.polygonOffset(1.5, 2.0);
-        gl.useProgram(this.shipProg);
-        gl.uniformMatrix4fv(this.uShip.uProj, false, proj);
-        gl.uniformMatrix3fv(this.uShip.uModelRot, false, rotMat3);
-        gl.uniform3f(this.uShip.uModelPos, obj.location.x, obj.location.y, obj.location.z);
-        gl.uniform3f(this.uShip.uLightDir, LIGHT_DIR.x, LIGHT_DIR.y, LIGHT_DIR.z);
-        gl.uniform1i(this.uShip.uDepthOnly, 1);
-        gl.bindVertexArray(mesh.solidVao);
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
-        gl.disable(gl.POLYGON_OFFSET_FILL);
+        if (isCloaked && !isFiring && cloakWave < 0.56) {
+          // Classic strobing disappearance in wireframe mode
+          continue;
+        }
+        // Pass 4a: Solid black occlusion into Z-buffer (skip for cloaked so stars shimmer through)
+        if (!isCloaked) {
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(1.5, 2.0);
+          gl.useProgram(this.shipProg);
+          gl.uniformMatrix4fv(this.uShip.uProj, false, proj);
+          gl.uniformMatrix3fv(this.uShip.uModelRot, false, rotMat3);
+          gl.uniform3f(this.uShip.uModelPos, obj.location.x, obj.location.y, obj.location.z);
+          gl.uniform3f(this.uShip.uLightDir, LIGHT_DIR.x, LIGHT_DIR.y, LIGHT_DIR.z);
+          gl.uniform1i(this.uShip.uDepthOnly, 1);
+          gl.uniform1f(this.uShip.uCloakAlpha, 1.0);
+          gl.bindVertexArray(mesh.solidVao);
+          gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
 
         // Pass 4b: Crisp hidden-line wireframe edges
         const mvp = this.buildModelViewProj(proj, m, obj.location);
@@ -886,6 +905,12 @@ export class WebGL2Renderer {
         gl.bindVertexArray(mesh.wireVao);
         gl.drawArrays(gl.LINES, 0, mesh.wireVertexCount);
       } else {
+        if (isCloaked) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+        }
+
         // Pass 4a: Attached hull polygons & 3D thruster cones with exact hardware depth buffer
         const atlas = this.atlasCache.get(obj.type);
         gl.useProgram(this.shipProg);
@@ -903,6 +928,7 @@ export class WebGL2Renderer {
         gl.uniform1i(this.uShip.uAtlas, 0);
         gl.uniform1i(this.uShip.uAtlasMask, 1);
         gl.uniform1i(this.uShip.uUseAtlas, atlas.ready ? 1 : 0);
+        gl.uniform1f(this.uShip.uCloakAlpha, cloakAlpha);
         gl.bindVertexArray(mesh.solidVao);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.solidVertexCount);
 
@@ -916,7 +942,7 @@ export class WebGL2Renderer {
         }
 
         // Pass 4c: Detail lines (laser barrels, hull markings)
-        if (mesh.detailLineVao && mesh.detailLineVertexCount > 0) {
+        if (!isCloaked && mesh.detailLineVao && mesh.detailLineVertexCount > 0) {
           const mvp = this.buildModelViewProj(proj, m, obj.location);
           gl.useProgram(this.lineProg);
           gl.uniformMatrix4fv(this.uLine.uTransform, false, mvp);
@@ -924,10 +950,15 @@ export class WebGL2Renderer {
           gl.bindVertexArray(mesh.detailLineVao);
           gl.drawArrays(gl.LINES, 0, mesh.detailLineVertexCount);
         }
+
+        if (isCloaked) {
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
+        }
       }
 
-      // Queue thruster lamp-post glare, vector exhaust trails & blinking station beacons (solid modes only)
-      if (!isWireframe) {
+      // Queue thruster lamp-post glare, vector exhaust trails & blinking station beacons (solid modes only; hidden while cloaked)
+      if (!isWireframe && !isCloaked) {
         const cones = SHIP_THRUSTER_CONES[obj.type];
         if (cones) {
           for (let ci = 0; ci < cones.length; ci++) {

@@ -2,7 +2,7 @@
 import React, { useRef, useEffect } from 'react';
 import { useGame } from '../context/GameContext';
 import { assetManager, AssetKeys } from '../utils/assets';
-import { ShipType, FLG_DEAD, Condition, Screen, View } from '../types';
+import { ShipType, FLG_DEAD, FLG_CLOAKED, Condition, Screen, View } from '../types';
 import { SvgDashboard } from './SvgDashboard';
 
 const ClassicDashboard = () => {
@@ -141,7 +141,7 @@ const ClassicDashboard = () => {
 
         // --- Draw Scanner Blips ---
         univ.forEach((obj, idx) => {
-            if (obj.type <= 0 || (obj.flags & FLG_DEAD)) return;
+            if (obj.type <= 0 || (obj.flags & FLG_DEAD) || (obj.flags & FLG_CLOAKED)) return;
 
             let x = obj.location.x / 256;
             let z = obj.location.z / 256;

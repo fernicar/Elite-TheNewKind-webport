@@ -17,6 +17,13 @@ export const FORGIVING_LANDING_SLOT_DOT_MAX = -0.5;
 export const DOCKING_PERMISSION_RANGE = 18000;
 export const STATION_PROXIMITY_RANGE = 24000;
 export const WITCHSPACE_MISJUMP_THRESHOLD = 253; // rand255() > 253 (~0.78%) triggers random misjump
+export const HYPER_COUNTDOWN_TICKS = 15; // space.c:1036
+export const GALACTIC_HYPER_COUNTDOWN_TICKS = 2; // space.c:1051
+export const HYPER_COUNTDOWN_CLASSIC_MASK = 3; // alg_main.c:1373 ((mcount & 3) == 0)
+export const HYPER_COUNTDOWN_SEC_TICKS = 20; // 20Hz loop => 20 ticks = 1.0 real second
+export const HYPER_COUNTDOWN_MODE_INSTANT = 0;
+export const HYPER_COUNTDOWN_MODE_15SEC = 1;
+export const HYPER_COUNTDOWN_MODE_CLASSIC = 2;
 
 export function create_universe_object(
   type: ShipType,
@@ -446,3 +453,42 @@ export function jump_warp(
   return status;
 }
 
+export interface HyperspaceCountdownStep {
+  nextCountdown: number;
+  complete: boolean;
+}
+
+/**
+ * Pure hyperspace countdown tick matching space.c:countdown_hyperspace().
+ * Decrements from 15 (or 2 for Galactic) down to 0, then triggers complete_hyperspace().
+ */
+export function step_hyperspace_countdown(countdown: number): HyperspaceCountdownStep {
+  if (countdown <= 0) {
+    return { nextCountdown: 0, complete: true };
+  }
+  return { nextCountdown: countdown - 1, complete: false };
+}
+
+/**
+ * Determines whether the current 20Hz game tick advances the hyperspace countdown:
+ * - Mode 1 (15 Sec): every 20 ticks (1.0 real second per count => 15s total)
+ * - Mode 2 (Classic): every 4 ticks ((mcount & 3) == 0, matching alg_main.c:1373)
+ */
+export function should_tick_hyperspace_countdown(
+  mode: number,
+  mcount: number,
+  subTicks: number
+): boolean {
+  if (mode === HYPER_COUNTDOWN_MODE_CLASSIC) {
+    return (mcount & HYPER_COUNTDOWN_CLASSIC_MASK) === 0;
+  }
+  if (mode === HYPER_COUNTDOWN_MODE_15SEC) {
+    return subTicks >= HYPER_COUNTDOWN_SEC_TICKS;
+  }
+  return true;
+}
+
+export function get_hyperspace_start_countdown(isGalactic: boolean, mode: number): number {
+  if (mode === HYPER_COUNTDOWN_MODE_INSTANT) return 0;
+  return isGalactic ? GALACTIC_HYPER_COUNTDOWN_TICKS : HYPER_COUNTDOWN_TICKS;
+}

@@ -45,6 +45,10 @@ export const NPC_ECM_JAM_THRESHOLD = 16;
 export const WITCHSPACE_MAX_SWARM = 4;
 export const INCOMING_MISSILE_ROLL_MASK = 31;
 export const CONSTRICTOR_DAMAGE_DIVISOR = 4;
+export const COUGAR_BRAVERY = 121;
+export const COUGAR_VELOCITY = 18;
+export const CLOAK_ENERGY_DRAIN_PER_TICK = 0.25;
+export const CLOAK_MIN_ENERGY = 10;
 
 // Exact initial_flags[NO_OF_SHIPS + 1] table from original swat.c:53-89
 export const INITIAL_FLAGS: Partial<Record<ShipType, number>> = {
@@ -544,6 +548,7 @@ export function evaluate_fuel_scoop(
 
 export interface TacticsOptions {
   ecmActive?: boolean;
+  playerCloaked?: boolean;
   rollFn?: () => number;
   onIncomingMissile?: () => void;
 }
@@ -630,7 +635,7 @@ export function tactics(
   }
 
   if (flags & FLG_POLICE) {
-    if (legalStatus >= LEGAL_AGGRO_THRESHOLD) {
+    if (!options?.playerCloaked && legalStatus >= LEGAL_AGGRO_THRESHOLD) {
       flags |= FLG_ANGRY;
       ship.flags = flags;
     }
@@ -639,6 +644,17 @@ export function tactics(
   if ((flags & FLG_ANGRY) === 0) {
     if ((flags & FLG_FLY_TO_PLANET) || (flags & FLG_FLY_TO_STATION)) {
       auto_pilot_ship(ship, universe);
+    }
+    return;
+  }
+
+  // Player Cloaking Device hides player from hostile weapon locks, laser fire & missile launches
+  if (options?.playerCloaked) {
+    const roll = options?.rollFn ?? rand255;
+    if (roll() >= 245) {
+      let r = roll() | 0x68;
+      if (r > 127) r = -(r & 127);
+      ship.rotz = r;
     }
     return;
   }
@@ -925,6 +941,24 @@ export function create_thargoid(
   return newship;
 }
 
+/**
+ * Spawns the rare cloaked Cougar warship (swat.c:create_cougar).
+ * Fixes original C's commented-out FLG_CLOAKED and `=` overwrite of INITIAL_FLAGS[COUGAR]
+ * (FLG_POLICE | FLG_CLOAKED), preserving stealth, ECM, and police faction flags.
+ */
+export function create_cougar(universe: UniverseObject[]): number {
+  const hasCougar = universe.some(u => u.type === ShipType.COUGAR && !(u.flags & FLG_DEAD));
+  if (hasCougar) return -1;
+
+  const newship = create_other_ship(ShipType.COUGAR, universe);
+  if (newship !== -1) {
+    universe[newship].flags |= FLG_HAS_ECM | FLG_CLOAKED;
+    universe[newship].bravery = COUGAR_BRAVERY;
+    universe[newship].velocity = COUGAR_VELOCITY;
+  }
+  return newship;
+}
+
 export function random_encounter(
   universe: UniverseObject[],
   docked: boolean,
@@ -943,10 +977,12 @@ export function random_encounter(
   const activeShips = universe.filter(u => u.type > 0 && !(u.flags & FLG_DEAD)).length;
   if (activeShips >= 6) return;
 
-  // Rare deep-space Thargoid intercept roll (swat.c:1193-1201; Cougar spawn deferred)
+  // Rare deep-space Thargoid / Cloaked Cougar intercept roll (swat.c:1193-1201)
   if (rollFn() === RANDOM_THARGOID_ROLL) {
     if ((Math.trunc(context?.planetZ ?? 1) & 0x3e) !== 0) {
       create_thargoid(universe, rollFn);
+    } else {
+      create_cougar(universe);
     }
     return;
   }

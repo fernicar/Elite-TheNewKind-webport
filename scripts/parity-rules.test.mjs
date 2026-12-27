@@ -887,6 +887,96 @@ test('naval missions, no-spoiler Naval Intel rumors, rank milestones, Constricto
   );
 });
 
+test('Cloaked Cougar encounter, player cloak AI stealth, and 15-second hyperspace countdown', () => {
+  const { ShipType, FLG_POLICE, FLG_CLOAKED, FLG_HAS_ECM, FLG_ANGRY, FLG_FIRING } = typesMod;
+  const { SHIP_DATA } = shipDataMod;
+  const {
+    create_universe_object,
+    step_hyperspace_countdown,
+    should_tick_hyperspace_countdown,
+    get_hyperspace_start_countdown,
+    HYPER_COUNTDOWN_TICKS,
+    GALACTIC_HYPER_COUNTDOWN_TICKS,
+    HYPER_COUNTDOWN_MODE_INSTANT,
+    HYPER_COUNTDOWN_MODE_15SEC,
+    HYPER_COUNTDOWN_MODE_CLASSIC,
+  } = spaceMod;
+  const {
+    create_cougar,
+    random_encounter,
+    tactics,
+    COUGAR_BRAVERY,
+    COUGAR_VELOCITY,
+  } = swatMod;
+  const { DEFAULT_GAME_SETTINGS, sanitizeSettings } = storageMod;
+
+  // 1. Cougar shipdata.c combat stats
+  assert.equal(SHIP_DATA[ShipType.COUGAR].energy, 252);
+  assert.equal(SHIP_DATA[ShipType.COUGAR].velocity, 40);
+  assert.equal(SHIP_DATA[ShipType.COUGAR].missiles, 4);
+  assert.equal(SHIP_DATA[ShipType.COUGAR].laserStrength, 26);
+
+  // 2. create_cougar preserves FLG_POLICE | FLG_CLOAKED | FLG_HAS_ECM and prevents duplicates
+  const cUniv = [];
+  assert.equal(create_cougar(cUniv), 0);
+  assert.equal(cUniv.length, 1);
+  assert.equal(cUniv[0].type, ShipType.COUGAR);
+  assert.ok(
+    (cUniv[0].flags & (FLG_POLICE | FLG_CLOAKED | FLG_HAS_ECM)) ===
+      (FLG_POLICE | FLG_CLOAKED | FLG_HAS_ECM)
+  );
+  assert.equal(cUniv[0].bravery, COUGAR_BRAVERY);
+  assert.equal(cUniv[0].velocity, COUGAR_VELOCITY);
+  assert.equal(create_cougar(cUniv), -1);
+  assert.equal(cUniv.length, 1);
+
+  // 3. random_encounter roll 136 spawns Cougar when (planetZ & 0x3e) == 0, else Thargoid
+  const cougarEnc = [];
+  random_encounter(cougarEnc, false, { currentCargo: new Array(17).fill(0), legalStatus: 0 }, { planetZ: 0 }, () => 136);
+  assert.ok(cougarEnc.some(u => u.type === ShipType.COUGAR));
+
+  const thargoidEnc = [];
+  random_encounter(thargoidEnc, false, { currentCargo: new Array(17).fill(0), legalStatus: 0 }, { planetZ: 0x04 }, () => 136);
+  assert.ok(thargoidEnc.some(u => u.type === ShipType.THARGOID));
+
+  // 4. playerCloaked suppresses Police auto-aggro and prevents angry ships from firing/launching missiles
+  const police = create_universe_object(ShipType.VIPER, 0, 0, 1000);
+  police.flags = FLG_POLICE;
+  tactics(0, [police], 0, 200, { playerCloaked: true, rollFn: () => 0 });
+  assert.equal(police.flags & FLG_ANGRY, 0, 'Cloaked player should not trigger Police auto-aggro');
+
+  const angry = create_universe_object(ShipType.COBRA3_LONE, 0, 0, 400);
+  angry.flags = FLG_ANGRY;
+  angry.energy = 20;
+  angry.missiles = 2;
+  const angryUniv = [angry];
+  tactics(0, angryUniv, 0, 0, { playerCloaked: true, rollFn: () => 250 });
+  assert.equal(angry.flags & FLG_FIRING, 0, 'Angry ships must not fire at a cloaked player');
+  assert.equal(angryUniv.length, 1, 'Angry ships must not launch missiles at a cloaked player');
+  assert.ok(angry.rotz !== 0, 'Angry ships tumble randomly while losing lock on a cloaked player');
+
+  // 5. Hyperspace countdown helpers & settings
+  assert.equal(DEFAULT_GAME_SETTINGS.hyperCountdown, HYPER_COUNTDOWN_MODE_15SEC);
+  assert.equal(sanitizeSettings({ hyperCountdown: 0 }).hyperCountdown, 0);
+  assert.equal(sanitizeSettings({ hyperCountdown: 2 }).hyperCountdown, 2);
+  assert.equal(sanitizeSettings({ hyperCountdown: 99 }).hyperCountdown, 1);
+  assert.equal(sanitizeSettings({ hyperCountdown: -5 }).hyperCountdown, 1);
+
+  assert.equal(get_hyperspace_start_countdown(false, HYPER_COUNTDOWN_MODE_INSTANT), 0);
+  assert.equal(get_hyperspace_start_countdown(false, HYPER_COUNTDOWN_MODE_15SEC), HYPER_COUNTDOWN_TICKS);
+  assert.equal(get_hyperspace_start_countdown(true, HYPER_COUNTDOWN_MODE_CLASSIC), GALACTIC_HYPER_COUNTDOWN_TICKS);
+
+  assert.equal(should_tick_hyperspace_countdown(HYPER_COUNTDOWN_MODE_INSTANT, 0, 1), true);
+  assert.equal(should_tick_hyperspace_countdown(HYPER_COUNTDOWN_MODE_15SEC, 0, 19), false);
+  assert.equal(should_tick_hyperspace_countdown(HYPER_COUNTDOWN_MODE_15SEC, 0, 20), true);
+  assert.equal(should_tick_hyperspace_countdown(HYPER_COUNTDOWN_MODE_CLASSIC, 2, 1), false);
+  assert.equal(should_tick_hyperspace_countdown(HYPER_COUNTDOWN_MODE_CLASSIC, 4, 1), true);
+
+  assert.deepEqual(step_hyperspace_countdown(15), { nextCountdown: 14, complete: false });
+  assert.deepEqual(step_hyperspace_countdown(1), { nextCountdown: 0, complete: false });
+  assert.deepEqual(step_hyperspace_countdown(0), { nextCountdown: 0, complete: true });
+});
+
 
 
 

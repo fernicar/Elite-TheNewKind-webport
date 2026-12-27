@@ -359,13 +359,13 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('space.c', 'decrease_flight_roll', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'decreaseRoll')], '', { ruleScope: 'helper' }),
   gp('space.c', 'increase_flight_climb', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'increaseClimb')], '', { ruleScope: 'helper' }),
   gp('space.c', 'decrease_flight_climb', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'decreaseClimb')], '', { ruleScope: 'helper' }),
-  gp('space.c', 'start_hyperspace', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'hyperspace')], 'Checks !docked, dist>0, fuel>=dist and disengages autopilot in any condition; executes immediately with break pattern instead of 15-tick flight countdown', {
-    rule: r('Hyperspace Jump', 'Press [H] or [HYPR] in any alert Condition when a target planet is selected (dist > 0) and fuel >= dist. Pressing when blocked shows exact reason/fuel needed.'),
+  gp('space.c', 'start_hyperspace', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'hyperspace'), t('web/utils/space.ts', 'get_hyperspace_start_countdown')], 'Checks !docked, dist>0, fuel>=dist, disengages autopilot, and starts configurable 15-sec / Classic / Instant countdown; pressing [H]/[HYPR]/[ABRT] again cancels cleanly', {
+    rule: r('Hyperspace Jump & Abort', 'Press [H] or [HYPR] in any alert Condition when dist > 0 and fuel >= dist to start the Hyperspace Countdown (15 Sec default, Classic ~4.5s, or Instant in F11 Options). Press again or tap [ABRT] to cancel before completion.', 'countdown = 15 (15s) | 4-tick classic | 0 instant'),
   }),
-  gp('space.c', 'start_galactic_hyperspace', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace')], 'Still gated on Condition.GREEN on dashboard button (Ctrl+H works anytime); skips 2-tick countdown', {
-    rule: r('Galactic Hyperdrive', 'With Galactic Drive fitted and no planet target selected, amber [GLXY] appears in Condition Green (Ctrl+H anytime). Consumes drive to jump to (0x60, 0x60) next galaxy.'),
+  gp('space.c', 'start_galactic_hyperspace', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace'), t('web/utils/space.ts', 'get_hyperspace_start_countdown')], 'Still gated on Condition.GREEN on dashboard button (Ctrl+H works anytime); starts configurable 2-tick countdown (or Instant) and supports abort via second press', {
+    rule: r('Galactic Hyperdrive', 'With Galactic Drive fitted and no planet target selected, amber [GLXY] appears in Condition Green (Ctrl+H anytime). Starts a 2-tick countdown (unless Instant) and consumes drive to jump to (0x60, 0x60) next galaxy.', 'countdown = 2'),
   }),
-  tech('space.c', 'display_hyper_status', 'Docked Screens', 'Skipped because hyperspace executes immediately on activation'),
+  tech('space.c', 'display_hyper_status', 'Docked Screens', 'Implemented in web/App.tsx MainViewport overlay during active hyperReady countdown'),
   gp('space.c', 'rotate_byte_left', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'rot_byte')], '', { ruleScope: 'helper' }),
   gp('space.c', 'enter_next_galaxy', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace')], 'Advances galaxyNumber & seed, jumps to (0x60,0x60), and clears cmdr.legalStatus = 0', {
     rule: r('Galactic Jump Record Wipe', 'Jumping to the next galaxy via Galactic Hyperdrive clears legalStatus back to Clean (0).', 'legalStatus = 0'),
@@ -377,7 +377,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('space.c', 'complete_hyperspace', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'hyperspace'), t('web/utils/space.ts', 'spawn_hyperspace_universe'), t('web/utils/space.ts', 'compute_witchspace_safe_fuel')], 'Deducts fuel, halves legalStatus (floor(legalStatus/2)), rerolls marketRnd, branches to Witchspace misjump on climb >= MAX_CLIMB or roll > 253, otherwise spawns destination planet & sun', {
     rule: r('Hyperspace Record Decay & Arrival', 'Every hyperspace jump halves your legalStatus (floor(legalStatus / 2)), consumes distance fuel, rerolls local market prices, and checks for Witchspace misjump.', 'legalStatus = floor(legalStatus / 2)'),
   }),
-  gp('space.c', 'countdown_hyperspace', 'missing', 'Flight, Jump & Hyperspace', [], '15-second in-flight hyperspace countdown while combat continues is omitted (jumps immediately)'),
+  gp('space.c', 'countdown_hyperspace', 'matched', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'step_hyperspace_countdown'), t('web/utils/space.ts', 'should_tick_hyperspace_countdown'), t('web/context/GameContext.tsx', 'GameProvider')], 'Runs live 15-sec (20t/count default), Classic (4t/count mask 3), or Instant hyperspace countdown while combat/flight continue; blocks autopilot engagement and evaluates Witchspace pitch-up at completion time', {
+    rule: r('Hyperspace Countdown', 'During countdown combat and steering stay live while autopilot is blocked. Standard jump counts 15->0 (Galactic 2->0); mode configurable in F11 Options (15 Sec / Classic / Instant). Witchspace misjump checks flight climb at completion.', 'tick: mode==1 ? sub>=20 : (mcount&3)==0'),
+  }),
   gp('space.c', 'jump_warp', 'matched', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'evaluate_jump_warp'), t('web/utils/space.ts', 'jump_warp'), t('web/context/GameContext.tsx', 'jumpWarp')], 'Matches 57344 ship/station bubble, non-debris filter, 75001 planet/sun lock, min(1024, dist-75000) step, mcount &= 63', {
     rule: r('Drive Jump (J / DJMP)', 'Leaps min(1024, nearest - 75000) forward. Mass-locked if Autopilot, Witchspace, Planet/Sun < 75001, or non-debris ship/station <= 57344. Asteroids, cargo, alloys, rocks, pods & wrecks never mass-lock.', 'planet/sun >= 75001, ship/station > 57344'),
   }),
@@ -444,8 +446,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
     newkindIncomplete: 'Original swat.c:1032 used flags = FLG_ANGRY | FLG_HAS_ECM, overwriting INITIAL_FLAGS[SHIP_THARGOID] (FLG_BOLD)',
     rule: r('Thargoid Warships & Escorts', 'Thargoids spawn with 240 energy, ECM, 18 laser damage, 50.0 Cr bounty, up to 6 internal Thargon drones, and a ~75% chance (roll > 64) of launching an immediate escort Thargon.', '240 HP, 50.0 Cr, escort > 64/255'),
   }),
-  gp('swat.c', 'create_cougar', 'missing', 'AI & Station Launches', [], 'Cloaked Cougar rare encounter (FLG_POLICE | FLG_CLOAKED, drops Cloaking Device) is NOT implemented', {
-    newkindIncomplete: 'Original swat.c:1079 leaves Cougar cloaking/activation unfinished and partially commented out',
+  gp('swat.c', 'create_cougar', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_cougar'), t('web/utils/swat.ts', 'INITIAL_FLAGS'), t('web/utils/webgl2/WebGL2Renderer.ts', 'WebGL2Renderer'), t('web/context/GameContext.tsx', 'toggleCloak')], 'Preserves FLG_POLICE | FLG_CLOAKED | FLG_HAS_ECM (fixing C = overwrite & commented-out cloak), sets bravery=121 & velocity=18 with authentic shipdata.c stats (252 HP, 40 vel, 4 missiles, 26 laser), flickers in WebGL2 Solid/Wireframe, hides on scanner & target lock unless firing, ignores Energy Bombs, and awards lootable Cloaking Device ([K] toggle, 0.25 E/tick drain, min E 10)', {
+    newkindIncomplete: 'Original swat.c:1009 commented out FLG_CLOAKED and used flags = FLG_HAS_ECM, clobbering INITIAL_FLAGS[SHIP_COUGAR] (FLG_POLICE | FLG_CLOAKED)',
+    rule: r('Cloaked Cougar & Cloaking Device', 'Rare deep-space intercept (roll == 136 with (planetZ & 0x3e) == 0). Immune to Energy Bombs and non-Military lasers; hides from scanner/lock unless firing. Destroying it salvages the Cloaking Device ([K] to toggle): hides you from Police & hostile fire at 0.25 E/tick (min E 10).', '252 HP, 26 laser, drain 0.25/tick, min E 10'),
   }),
   gp('swat.c', 'create_trader', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Simplified trader spawn inside random_encounter without FLG_FLY_TO_STATION return route'),
   gp('swat.c', 'create_lone_hunter', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_lone_hunter')], 'Preserves INITIAL_FLAGS via |= FLG_ANGRY (fixing C = overwrite) and spawns Constrictor at Orarra in Galaxy 2 during Mission 1', {
@@ -463,8 +466,8 @@ export const PARITY_MANIFEST = Object.fromEntries([
     newkindIncomplete: 'Original swat.c:1173 spawned all 1-4 pack pirates on identical (x, y, z) coordinates causing mid-air collisions, clobbered INITIAL_FLAGS via flags = FLG_ANGRY, and never reset in_battle when enemies died',
     rule: r('Government-Weighted Pirate Packs', 'Anarchy (gov 0) always triggers; safer governments gate by (rnd < 90 && (rnd & 7) >= gov). Triggers Lone Hunter (< 100/255) or a staggered 1-4 ship Sidewinder-Cobra3 Lone pack while no hostiles remain active.', 'gov == 0 || (rnd < 90 && (rnd & 7) >= gov)'),
   }),
-  gp('swat.c', 'random_encounter', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Suppresses encounters in Witchspace, runs deep-space Thargoid intercept (roll==136 & (planetZ&0x3e)!=0) + Mission 5 Thargoid ambush (roll>=200), trader (1/8), asteroids, police, and government-weighted pirates; omits Cougar spawn', {
-    rule: r('Deep-Space Encounters', 'Outside Witchspace, every 256 ticks with no station & < 6 ships: rare deep-space Thargoid (roll=136), Mission 5 Thargoid ambush (>= 200), 1/8 trader, asteroids/Hermits, GalCop check_for_cops, and pirate packs when unengaged.'),
+  gp('swat.c', 'random_encounter', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Suppresses encounters in Witchspace, runs deep-space Thargoid/Cougar intercept (roll==136: (planetZ&0x3e)!=0 -> Thargoid, ==0 -> Cougar) + Mission 5 Thargoid ambush (roll>=200), trader (1/8), asteroids, police, and government-weighted pirates', {
+    rule: r('Deep-Space Encounters', 'Outside Witchspace, every 256 ticks with no station & < 6 ships: rare deep-space Thargoid or Cloaked Cougar (roll=136), Mission 5 Thargoid ambush (>= 200), 1/8 trader, asteroids/Hermits, GalCop check_for_cops, and pirate packs when unengaged.'),
   }),
   gp('swat.c', 'abandon_ship', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launchEscapePod')], 'Delegates immediately to launchEscapePod/dock rather than timed abandon sequence', { ruleScope: 'helper' }),
 ]);

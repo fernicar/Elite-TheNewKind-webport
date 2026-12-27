@@ -16,6 +16,8 @@ Generated from programmatic source comparison (`npm run parity` / `npm run test:
 | `swat.c:check_for_others` + `create_lone_hunter` | Original `swat.c:1173` spawned all 1–4 pack pirates at identical `(x, y, z)` coordinates causing immediate mid-air collisions, clobbered `INITIAL_FLAGS` via `flags = FLG_ANGRY`, and left `in_battle` permanently locked after the first fight until pressing `J` or docking. | Added `PIRATE_PACK_SPREAD (320)` staggered formation offsets, preserved `INITIAL_FLAGS` via `\|= FLG_ANGRY`, replaced sticky `in_battle` with live `has_active_hostiles()`, and ported `check_for_asteroids()` + Orarra Constrictor ambush. |
 | `space.c:enter_witchspace` + `swat.c:create_thargoid` | Original `enter_witchspace` deducted hyperspace fuel before a random misjump (potentially stranding players at `0.0 LY` with no Sun), and `swat.c:1032` overwrote `INITIAL_FLAGS[THARGOID]` (`FLG_BOLD`) with `flags = FLG_ANGRY \| FLG_HAS_ECM`. | Ported full pitch-up (`climb >= 8`) & random (`> 253`) Witchspace misjumps with `b ^ 31` sector shift, 1–4 Thargoids (`240 HP`, `6` drones, `18` laser, `50.0 Cr`), NPC `FLG_HAS_ECM` jamming, Alien Items (`16`) scooping from disarmed Thargons, cockpit locks (`F8`/`J`/`ESCP`/Compass), pause warning modal, and an emergency fuel floor reaching the nearest star. |
 | `missions.c` + `swat.c:explode_object` & `check_target` | Original `mission_planet_desc` overrode F7 planet text only while docked, `thargoid_mission_debrief` shared the generic `ENERGY_UNIT` flag (`energy_unit = 2` had no downgrade guard in Equip Ship), and C incremented score identically for every object including cargo canisters. | Ported Mission 1 rumors with no-spoiler unlock tracking + `[NAVAL INTEL]` shortcut in F5/F6, `MissionShipPreview` on Mission 1 brief, Constrictor `mission = 2` advancement + Military Laser shields (`0` dmg non-Military + warning, `1/4` dmg Military), `NAVAL_ENERGY_UNIT` (`+3`/8t regen + Equip downgrade lock), 9-tier `COMBAT_RATINGS` + 256-pt `"RIGHT ON COMMANDER!"` alerts, and configurable F11 kill points (`Combat` `+1`, `Debris` `0`, optional 3D `+N` popup). |
+| `swat.c:create_cougar` + `space.c:update_scanner` / Energy Bomb | Original `swat.c:1009` commented out `FLG_CLOAKED` and used `flags = FLG_HAS_ECM` (clobbering `FLG_POLICE \| FLG_CLOAKED`), and our web Energy Bomb did not exclude `CONSTRICTOR` / `COUGAR` (`space.c:608`). | Ported `create_cougar()` (`roll == 136`, `(planetZ & 0x3e) == 0`) with authentic stats (`252 HP`, `26` laser, `4` missiles, `bravery 121`, `vel 18`), cyan holographic flicker in Solid/Wireframe, scanner & target-lock stealth (revealed when firing), Energy Bomb immunity for both bosses, and salvaged Cloaking Device (`[K]` toggle, `0.25 E/tick`, min `E 10`, suppresses Police aggro & hostile fire). |
+| `space.c:countdown_hyperspace` + `start_hyperspace` | Original C counted down 15 ticks every 4 frames (~4.5s at `speed_cap=75ms`) while combat stayed live; web port previously jumped immediately. | Added live Hyperspace Countdown (`15s` default, `Classic` 4-tick, or `Instant` in F11 Options), on-screen countdown + target overlay, `[ABRT]` / second-press cancel, autopilot lock (`pilot.c:279`), and completion-time Witchspace pitch-up check. |
 
 ---
 
@@ -26,10 +28,7 @@ These mechanics were left partial, stubbed, or commented out even in `newkind-ma
 1. **Shuttle / Trader Return Flights (`FLG_FLY_TO_STATION`)**
    - `swat.c:tactics` checks `(flags & FLG_FLY_TO_STATION)`, and `pilot.c` knows how to approach and dock at a station, yet traders/shuttles rarely despawn cleanly on docking and `create_trader` / planet shuttles do not spawn inbound return flights from planet -> station.
    - *Next step:* Spawn periodic planet-to-station `SHUTTLE` / `TRANSPORTER` / `COBRA3` traders with `FLG_FLY_TO_STATION`, remove them cleanly on docking slot entry, and award ambient radio chatter in Landing mode.
-2. **Cloaking Device & Cougar Encounter (`swat.c:create_cougar`)**
-   - Original `swat.c:1079` left Cougar cloaking activation partially commented out (`FLG_CLOAKED`), and `SHIP_DATA` has no functional Cloaking Device pickup/use flow.
-   - *Next step:* Implement `create_cougar()` rare intercept, flicker/stealthed scanner & wireframe rendering for `FLG_CLOAKED`, and lootable Cloaking Device equipment toggle.
-3. **Planetary Surface / Atmosphere Interaction (`space.c:update_altitude`)**
+2. **Planetary Surface / Atmosphere Interaction (`space.c:update_altitude`)**
    - Original C treats planet proximity strictly as a binary crash at `altitude == 0`.
    - *Next step:* Replace instant fatal impact in Landing mode or equip atmospheric shielding / orbital skim alerts (`ALTITUDE LOW`) cleanly before `0`.
 
@@ -41,4 +40,3 @@ Run `npm run parity` for live counts and file/symbol verification. Key open item
 
 - **Travel & Polish (`space.c`, `alg_main.c`)**:
   - Commander rename flow (`set_commander_name`) and animated escape-pod / insurance cutscene (`run_escape_sequence`).
-  - Optional authentic 15-tick hyperspace countdown mode (`countdown_hyperspace`) vs instant jump.

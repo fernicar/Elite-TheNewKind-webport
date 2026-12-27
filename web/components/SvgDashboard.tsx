@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { useGame } from '../context/GameContext';
-import { ShipType, FLG_DEAD, Condition, Screen } from '../types';
+import { ShipType, FLG_DEAD, FLG_CLOAKED, Condition, Screen } from '../types';
 
 const MAX_SCANNER_BLIPS = 32;
 
@@ -229,7 +229,7 @@ export const SvgDashboard = () => {
       let blipIdx = 0;
       for (let i = 0; i < univ.length && blipIdx < MAX_SCANNER_BLIPS; i++) {
         const obj = univ[i];
-        if (obj.type <= 0 || (obj.flags & FLG_DEAD)) continue;
+        if (obj.type <= 0 || (obj.flags & FLG_DEAD) || (obj.flags & FLG_CLOAKED)) continue;
 
         const x = obj.location.x / 256;
         const z = obj.location.z / 256;

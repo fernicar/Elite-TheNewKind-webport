@@ -114,6 +114,7 @@ export interface GameSettings {
   combatKillScore: number;
   debrisKillScore: number;
   showKillScorePopups: boolean;
+  hyperCountdown: number; // 0 = Instant, 1 = 15 Sec (1s/tick), 2 = Classic (4 game ticks/tick)
 }
 
 export const FONT_STYLE_LABELS = ['Tech Mono', 'System'] as const;
@@ -122,6 +123,7 @@ export const FONT_STYLE_STACKS = [
   "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
 ] as const;
 export const SCANLINE_LABELS = ['Off', 'Soft', 'CRT', 'CRT 2x'] as const;
+export const HYPER_COUNTDOWN_LABELS = ['Instant', '15 Sec', 'Classic'] as const;
 
 export const detectTouchDevice = (): boolean => {
   try {
@@ -154,6 +156,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   combatKillScore: 1,
   debrisKillScore: 0,
   showKillScorePopups: false,
+  hyperCountdown: 1,
 };
 
 const getDefaultSettings = (): GameSettings => ({
@@ -195,6 +198,7 @@ export const sanitizeSettings = (parsed: unknown, fallback: GameSettings = getDe
     combatKillScore: clampStepInt(p.combatKillScore, 0, 10, 1, fallback.combatKillScore),
     debrisKillScore: clampStepInt(p.debrisKillScore, 0, 10, 1, fallback.debrisKillScore),
     showKillScorePopups: typeof p.showKillScorePopups === 'boolean' ? p.showKillScorePopups : fallback.showKillScorePopups,
+    hyperCountdown: clampInt(p.hyperCountdown, 0, HYPER_COUNTDOWN_LABELS.length - 1, fallback.hyperCountdown),
   };
 };
 

@@ -59,6 +59,7 @@ uniform float uTime;
 uniform sampler2D uAtlas;
 uniform sampler2D uAtlasMask;
 uniform int uUseAtlas;
+uniform float uCloakAlpha;
 
 out vec4 fragColor;
 
@@ -154,6 +155,11 @@ void main() {
     vec3 whiteHot = vec3(1.0, 0.96, 0.82);
     vec3 plasma = mix(baseCol * (1.18 + 0.28 * diamond), whiteHot, smoothstep(0.55, 1.15, heat));
     vec3 col = plasma * turb + baseCol * 0.25 * (1.0 - axialT * 0.35);
+    if (uCloakAlpha < 0.99) {
+      float scan = 0.72 + 0.28 * sin(gl_FragCoord.y * 0.65 + uTime * 28.0);
+      fragColor = vec4(clamp(mix(col, vec3(0.32, 0.82, 1.0), 0.55) * scan, 0.0, 1.0), clamp(uCloakAlpha * 0.65 * scan, 0.03, 0.75));
+      return;
+    }
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
@@ -186,6 +192,13 @@ void main() {
     float fresnel = pow(1.0 - ndv, 2.2) * 0.40 * specMask;
     vec3 skyTint = vec3(0.78, 0.94, 1.0);
     vec3 col = baseCol * diffuse + skyTint * (spec + fresnel);
+    if (uCloakAlpha < 0.99) {
+      float edgeGlow = pow(1.0 - ndv, 1.8);
+      float scan = 0.72 + 0.28 * sin(gl_FragCoord.y * 0.65 + uTime * 28.0);
+      col = mix(col, vec3(0.32, 0.82, 1.0) * (0.65 + 0.75 * edgeGlow), 0.55) * scan;
+      fragColor = vec4(clamp(col, 0.0, 1.0), clamp(uCloakAlpha * (0.55 + 0.65 * edgeGlow) * scan, 0.04, 0.88));
+      return;
+    }
     fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
@@ -208,6 +221,14 @@ void main() {
 
   vec3 specTint = mix(vec3(1.0), baseCol, 0.34);
   vec3 col = baseCol * keyLight + vec3(0.06, 0.09, 0.15) * fillLight + specTint * spec + vec3(0.75, 0.86, 1.0) * rim;
+  if (uCloakAlpha < 0.99) {
+    float edgeGlow = pow(1.0 - ndv, 1.8);
+    float scan = 0.72 + 0.28 * sin(gl_FragCoord.y * 0.65 + uTime * 28.0);
+    vec3 cloakTint = vec3(0.32, 0.82, 1.0);
+    col = mix(col, cloakTint * (0.65 + 0.75 * edgeGlow), 0.55) * scan;
+    fragColor = vec4(clamp(col, 0.0, 1.0), clamp(uCloakAlpha * (0.55 + 0.65 * edgeGlow) * scan, 0.04, 0.88));
+    return;
+  }
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;

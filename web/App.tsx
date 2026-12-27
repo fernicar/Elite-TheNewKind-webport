@@ -661,7 +661,10 @@ const Scaler = ({ children }: { children: (isLandscape: boolean) => React.ReactN
 
 // --- Viewport Component ---
 const MainViewport = () => {
-  const { currentScreen, message, introShipId, loadGame, setScreen } = useGame();
+  const {
+    currentScreen, message, introShipId, loadGame, setScreen,
+    view, cloaked, hyperReady, hyperCountdown, hyperGalactic, hyperTargetName
+  } = useGame();
 
   let content;
   let showDashboard = true;
@@ -782,6 +785,14 @@ const MainViewport = () => {
       content = (
         <div className="w-full h-full flex items-center justify-center bg-black relative">
           <SpaceView />
+          {cloaked && (
+            <div className="absolute inset-0 pointer-events-none z-20 border-2 border-cyan-400/50 shadow-[inset_0_0_24px_rgba(34,211,238,0.28)] animate-pulse" />
+          )}
+          {cloaked && (
+            <div className="absolute top-1.5 right-2 pointer-events-none z-30 font-mono text-[14px] leading-none tracking-wider px-1.5 py-0.5 bg-cyan-950/70 border border-cyan-400/70 text-cyan-200 uppercase">
+              Cloaked
+            </div>
+          )}
         </div>
       );
       break;
@@ -811,6 +822,24 @@ const MainViewport = () => {
         className={`relative w-full ${showDashboard ? 'h-[72%]' : 'h-full'} overflow-hidden`}
       >
           {content}
+          {hyperReady && view === View.FLIGHT && (
+            <>
+              <div
+                className={`absolute top-1.5 left-2 pointer-events-none z-30 font-mono text-[26px] leading-none font-bold px-2 py-0.5 bg-black/60 border ${hyperCountdown <= 3 ? 'border-red-400 text-red-300 animate-pulse' : 'border-cyan-400/70 text-cyan-200'}`}
+                style={{ textShadow: '0 0 8px rgba(34,211,238,0.65)' }}
+              >
+                {hyperCountdown}
+              </div>
+              <div
+                className="absolute bottom-2 inset-x-0 text-center pointer-events-none z-30 font-mono text-[18px] leading-tight tracking-wide text-cyan-200 uppercase"
+                style={{ textShadow: '0 1px 3px #000, 0 0 8px rgba(34,211,238,0.55)' }}
+              >
+                <span className="inline-block px-2 py-0.5 bg-black/65 border border-cyan-500/50">
+                  {hyperGalactic ? 'Galactic Hyperspace' : `Hyperspace - ${hyperTargetName}`}
+                </span>
+              </div>
+            </>
+          )}
       </div>
       
       {showDashboard && (
@@ -1883,16 +1912,17 @@ const GameInterface = () => {
   const { 
       setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump, stationNearby,
       witchspaceWarningOpen, dismissWitchspaceWarning,
+      hyperReady, hyperGalactic,
       flightMode, flightStateRef, universe, targetIndex, missileArmed, dockingPermission, invincible,
       message, showTimedMessage,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
       loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
-      cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatToggleInvincible,
+      cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatSpawnCougar, cheatToggleInvincible,
       cheatRefillShields, cheatMaxMissiles, cheatAllEquipment, cheatCleanRecord,
       cheatInstantDock, cheatClearHostiles, cheatGalacticJump, cheatSetEliteRank,
       toggleAutoPilot, autoPilot, toggleFlightMode, requestDockingPermission, stepIntroShip,
       setSpeed, increaseSpeed, decreaseSpeed, fireLaser, activateEnergyBomb, launchEscapePod,
-      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop,
+      fireMissile, targetMissile, lockHostileTarget, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, toggleCloak,
       activeBindings, heldControls, settings
   } = useGame();
 
@@ -1979,6 +2009,7 @@ const GameInterface = () => {
                 if (matchesBinding(e, activeBindings.missileUnarm)) unarmMissile();
                 if (matchesBinding(e, activeBindings.ecm)) activateECM();
                 if (matchesBinding(e, activeBindings.fuelScoop)) activateFuelScoop();
+                if (matchesBinding(e, activeBindings.cloak)) toggleCloak();
                 if (matchesBinding(e, activeBindings.trackTarget)) cycleNonHostileTarget();
                 if (matchesBinding(e, activeBindings.energyBomb)) {
                     e.preventDefault();
@@ -2060,7 +2091,7 @@ const GameInterface = () => {
         window.removeEventListener('keyup', handleKeyUp);
         window.removeEventListener('blur', handleBlur);
     };
-  }, [isDocked, currentScreen, witchspaceWarningOpen, dontShowWitchspaceAgain, dismissWitchspaceWarning, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, activeBindings, heldControls]);
+  }, [isDocked, currentScreen, witchspaceWarningOpen, dontShowWitchspaceAgain, dismissWitchspaceWarning, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, toggleCloak, activeBindings, heldControls]);
 
   const heldPanelActionsRef = React.useRef<Set<ControlAction>>(new Set());
 
@@ -2162,6 +2193,17 @@ const GameInterface = () => {
   };
 
   const renderUnmOrHyprButton = (key: string) => {
+    if (hyperReady) {
+      return (
+        <FunctionButton
+          key={key}
+          label="ABRT"
+          color="red"
+          onClick={hyperGalactic ? galacticHyperspace : hyperspace}
+          ariaLabel="Abort Hyperspace Countdown"
+        />
+      );
+    }
     if (hasTarget || missileArmed) {
       return (
         <FunctionButton
@@ -2658,6 +2700,7 @@ const GameInterface = () => {
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatInstantDock(); setShowMenu(false); }}>INSTANT DOCK</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatClearHostiles(); setShowMenu(false); }}>CLEAR HOSTILES</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSpawnThargoid(); setShowMenu(false); }}>SPAWN THARGOID</button>
+                                      <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSpawnCougar(); setShowMenu(false); }}>SPAWN COUGAR</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatGalacticJump(); setShowMenu(false); }}>GALACTIC JUMP</button>
                                       <button className="text-left hover:bg-green-900 hover:text-white px-1 uppercase" onClick={() => { cheatSetEliteRank(); setShowMenu(false); }}>SET ELITE RANK</button>
                                       <button

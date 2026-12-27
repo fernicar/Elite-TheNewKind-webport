@@ -46,7 +46,7 @@ export const SHIP_DATA: Record<number, ShipDef> = {
   [ShipType.THARGOID]:      { name: "Thargoid",         size: 70,  bounty: 500,  energy: 240, velocity: 12, missiles: 6, laserStrength: 18, bravery: 100, expDelta: 0 },
   [ShipType.THARGLET]:      { name: "Thargon",          size: 20,  bounty: 50,   energy: 20,  velocity: 20, missiles: 0, laserStrength: 8,  bravery: 100, expDelta: 0 },
   [ShipType.CONSTRICTOR]:   { name: "Constrictor",      size: 50,  bounty: 1000, energy: 150, velocity: 22, missiles: 4, laserStrength: 50, bravery: 120, expDelta: 0 },
-  [ShipType.COUGAR]:        { name: "Cougar",           size: 60,  bounty: 800,  energy: 120, velocity: 20, missiles: 3, laserStrength: 45, bravery: 110, expDelta: 0 },
+  [ShipType.COUGAR]:        { name: "Cougar",           size: 60,  bounty: 800,  energy: 252, velocity: 40, missiles: 4, laserStrength: 26, bravery: 121, expDelta: 0 },
   [ShipType.DODEC]:         { name: "Dodo Station",     size: 250, bounty: 0,    energy: 100, velocity: 0,  missiles: 0, laserStrength: 0, bravery: 0, expDelta: 0 },
   [ShipType.SUN]:           { name: "Sun",              size: 500, bounty: 0,    energy: 0,   velocity: 0,  missiles: 0, laserStrength: 0, bravery: 0, expDelta: 0 },
   [ShipType.PLANET]:        { name: "Planet",           size: 1000,bounty: 0,    energy: 0,   velocity: 0,  missiles: 0, laserStrength: 0, bravery: 0, expDelta: 0 },

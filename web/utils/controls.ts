@@ -23,7 +23,8 @@ export type ControlAction =
   | 'escapePod'
   | 'dockingComputer'
   | 'jumpWarp'
-  | 'hyperspace';
+  | 'hyperspace'
+  | 'cloak';
 
 export type ControlBindings = Record<ControlAction, string>;
 
@@ -64,6 +65,7 @@ export const CONTROL_ACTION_LIST: { action: ControlAction; label: string }[] = [
   { action: 'dockingComputer', label: 'AUTO DOCK' },
   { action: 'jumpWarp', label: 'DRIVE JUMP' },
   { action: 'hyperspace', label: 'HYPERSPACE' },
+  { action: 'cloak', label: 'CLOAK TOGGLE' },
 ];
 
 export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
@@ -91,6 +93,7 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     dockingComputer: 'c',
     jumpWarp: 'j',
     hyperspace: 'h',
+    cloak: 'k',
   },
   NO_STRAFE: {
     throttleUp: 'w',
@@ -116,6 +119,7 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     dockingComputer: 'c',
     jumpWarp: 'j',
     hyperspace: 'h',
+    cloak: 'k',
   },
   STRAFE: {
     throttleUp: 'WheelUp',
@@ -141,6 +145,7 @@ export const DEFAULT_PROFILES: Record<ControlProfileId, ControlBindings> = {
     dockingComputer: 'c',
     jumpWarp: 'j',
     hyperspace: 'h',
+    cloak: 'k',
   },
 };
 
