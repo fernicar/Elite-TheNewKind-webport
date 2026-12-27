@@ -28,7 +28,7 @@ const CY = 30;
 const CR = 24;
 
 export const SvgDashboard = () => {
-  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen } = useGame();
+  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen, witchspace } = useGame();
 
   // Refs synced with latest game state for 60fps zero-re-render RAF updates
   const flightStateRef = useRef(flightState);
@@ -38,6 +38,7 @@ export const SvgDashboard = () => {
   const ecmActiveRef = useRef(ecmActive);
   const conditionRef = useRef(condition);
   const currentScreenRef = useRef(currentScreen);
+  const witchspaceRef = useRef(witchspace);
 
   useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
   useEffect(() => { commanderRef.current = commander; }, [commander]);
@@ -46,6 +47,7 @@ export const SvgDashboard = () => {
   useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
   useEffect(() => { conditionRef.current = condition; }, [condition]);
   useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
+  useEffect(() => { witchspaceRef.current = witchspace; }, [witchspace]);
 
   // Direct SVG element refs for smooth 60fps updates
   const fsBarRef = useRef<SVGRectElement>(null);
@@ -155,9 +157,9 @@ export const SvgDashboard = () => {
         bankEl.setAttribute('fill', fState.energy < 70 ? '#ff4422' : 'url(#svgAmberBar)');
       }
 
-      // Compass dot (tracks Space Station or Planet)
+      // Compass dot (tracks Space Station or Planet; disabled in Witchspace)
       const station = univ.find(u => u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC);
-      const target = station || univ.find(u => u.type === ShipType.PLANET);
+      const target = witchspaceRef.current ? undefined : (station || univ.find(u => u.type === ShipType.PLANET));
       if (target && compassDotRef.current && compassGlowRef.current) {
         const dist = Math.hypot(target.location.x, target.location.y, target.location.z);
         if (dist > 0) {

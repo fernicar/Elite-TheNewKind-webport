@@ -8,7 +8,7 @@
 
 import {
   UniverseObject, ShipType, Screen, FlightState, FlightMode, Matrix3, Vector3,
-  FLG_DEAD, FLG_EXPLOSION, FLG_FIRING
+  FLG_DEAD, FLG_EXPLOSION, FLG_FIRING, FLG_ANGRY, FLG_POLICE
 } from '../../types';
 import { SHIP_MODELS_3D } from '../../data/shipModels3D';
 import { SHIP_DATA } from '../../data/shipData';
@@ -26,6 +26,7 @@ import {
   ShipGeometryCache,
   SHIP_THRUSTER_CONES,
   STATION_BEACONS,
+  POLICE_BEACONS,
 } from './shipGeometry';
 import { ShipTextureAtlasCache } from './shipSvgAtlas';
 
@@ -46,6 +47,7 @@ export interface RenderFrameParams {
   laserFlash: LaserFlashState;
   targetIndex: number | null;
   missileArmed?: boolean;
+  witchspace?: boolean;
   warpPulse: boolean;
   timeSec: number;
   dtSec: number;
@@ -430,11 +432,16 @@ export class WebGL2Renderer {
     const {
       width, height, pixelRatio, screen, inFlight, isWireframe,
       planetStyle, planetSeed, universe, flightState, flightMode,
-      skyRotMat, headAim, laserFlash, targetIndex, missileArmed = false, warpPulse, timeSec, dtSec
+      skyRotMat, headAim, laserFlash, targetIndex, missileArmed = false,
+      witchspace = false, warpPulse, timeSec, dtSec
     } = params;
 
     gl.viewport(0, 0, width, height);
-    gl.clearColor(0, 0, 0, 1);
+    if (witchspace) {
+      gl.clearColor(0.045, 0.0, 0.075, 1);
+    } else {
+      gl.clearColor(0, 0, 0, 1);
+    }
     gl.clearDepth(1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -459,6 +466,7 @@ export class WebGL2Renderer {
     const R_SKY = 40000;
 
     for (let i = 0; i < this.celestialStars.length; i++) {
+      if (witchspace && i % 24 !== 0) continue;
       const st = this.celestialStars[i];
       // Rotate fixed celestial direction by player's cumulative orientation
       let v: Vector3 = {
@@ -478,9 +486,9 @@ export class WebGL2Renderer {
       pBuf[off] = v.x * R_SKY;
       pBuf[off + 1] = v.y * R_SKY;
       pBuf[off + 2] = v.z * R_SKY;
-      pBuf[off + 3] = st.r;
-      pBuf[off + 4] = st.g;
-      pBuf[off + 5] = st.b;
+      pBuf[off + 3] = witchspace ? Math.min(1, st.r * 1.1) : st.r;
+      pBuf[off + 4] = witchspace ? st.g * 0.65 : st.g;
+      pBuf[off + 5] = witchspace ? Math.min(1, st.b * 1.25) : st.b;
       pBuf[off + 6] = st.a;
       pBuf[off + 7] = st.size;
       pCount++;
@@ -1014,6 +1022,35 @@ export class WebGL2Renderer {
               const sizePx = Math.max(
                 5 * pixelRatio,
                 Math.min(maxGlarePx * 0.65, ((b.size * 4.2 * (0.7 + 0.45 * lum)) * focalPx) / wz)
+              );
+              pushGlare(wx, wy, wz, br, bg, bb, Math.min(1.0, lum), sizePx);
+            }
+          }
+        }
+
+        const policeBeacons = (obj.flags & FLG_POLICE) ? POLICE_BEACONS[obj.type] : undefined;
+        if (policeBeacons) {
+          const isPursuing = Boolean(obj.flags & FLG_ANGRY);
+          const rateScale = isPursuing ? 1.55 : 0.65;
+          for (let bi = 0; bi < policeBeacons.length; bi++) {
+            const b = policeBeacons[bi];
+            const phase = params.timeSec * b.rate * rateScale * Math.PI * 2 + b.phase;
+            const s = 0.5 + 0.5 * Math.sin(phase);
+            const lum =
+              b.mode === 'STROBE'
+                ? Math.pow(s, 6.0) * (isPursuing ? 1.25 : 0.75) + 0.05
+                : s > 0.5
+                  ? (isPursuing ? 1.0 : 0.65)
+                  : 0.06;
+
+            const wx = b.x * m[0].x + b.y * m[1].x + b.z * m[2].x + obj.location.x;
+            const wy = b.x * m[0].y + b.y * m[1].y + b.z * m[2].y + obj.location.y;
+            const wz = b.x * m[0].z + b.y * m[1].z + b.z * m[2].z + obj.location.z;
+            if (wz > NEAR_PLANE) {
+              const [br, bg, bb] = hexToRgba(b.color, 1.0);
+              const sizePx = Math.max(
+                4 * pixelRatio,
+                Math.min(maxGlarePx * 0.5, ((b.size * 4.0 * (0.65 + 0.5 * lum)) * focalPx) / wz)
               );
               pushGlare(wx, wy, wz, br, bg, bb, Math.min(1.0, lum), sizePx);
             }

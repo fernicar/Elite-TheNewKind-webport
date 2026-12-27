@@ -1,8 +1,16 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { Screen, View } from '../types';
+import { Screen, View, Vector3 } from '../types';
 import { WebGL2Renderer } from '../utils/webgl2/WebGL2Renderer';
+import { rotate_vec_3d } from '../utils/space';
 import { TouchControls } from './TouchControls';
+
+const transformPointForView = (p: Vector3, screen: Screen): Vector3 => {
+  if (screen === Screen.REAR_VIEW) return { x: -p.x, y: p.y, z: -p.z };
+  if (screen === Screen.LEFT_VIEW) return { x: p.z, y: p.y, z: -p.x };
+  if (screen === Screen.RIGHT_VIEW) return { x: -p.z, y: p.y, z: p.x };
+  return { x: p.x, y: p.y, z: p.z };
+};
 
 const requestPointerLockSafe = (canvas: HTMLCanvasElement) => {
   if (!canvas.requestPointerLock) return;
@@ -19,6 +27,7 @@ const requestPointerLockSafe = (canvas: HTMLCanvasElement) => {
 export const SpaceView = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const popupCanvasRef = useRef<HTMLCanvasElement>(null);
   const {
     universe,
     flightStateRef,
@@ -31,9 +40,11 @@ export const SpaceView = () => {
     flightMode,
     headAim,
     laserFlash,
+    killPopups,
     heldControls,
     targetIndex,
     missileArmed,
+    witchspace,
     activeBindings,
     addHeadLook,
     setPointerLocked,
@@ -62,6 +73,7 @@ export const SpaceView = () => {
   const flightModeRef = useRef(flightMode);
   const targetIndexRef = useRef(targetIndex);
   const missileArmedRef = useRef(missileArmed);
+  const witchspaceRef = useRef(witchspace);
   const bindingsRef = useRef(activeBindings);
 
   useEffect(() => { screenRef.current = currentScreen; }, [currentScreen]);
@@ -71,6 +83,7 @@ export const SpaceView = () => {
   useEffect(() => { flightModeRef.current = flightMode; }, [flightMode]);
   useEffect(() => { targetIndexRef.current = targetIndex; }, [targetIndex]);
   useEffect(() => { missileArmedRef.current = missileArmed; }, [missileArmed]);
+  useEffect(() => { witchspaceRef.current = witchspace; }, [witchspace]);
   useEffect(() => { bindingsRef.current = activeBindings; }, [activeBindings]);
 
   const isFlightScreen =
@@ -172,13 +185,24 @@ export const SpaceView = () => {
 
     let backingW = 375;
     let backingH = 375;
+    let logicalWidth = 375;
+    let logicalHeight = 375;
     let effectivePixelRatio = 1;
+    let popupCanvasDirty = false;
 
     // Measure actual post-transform physical screen size so WebGL2 renders at 1:1 native sharpness
     // (compensating for Scaler's CSS transform: scale(...) on desktop & retina screens)
     const syncCanvasSize = () => {
       const logicalW = Math.max(1, container.clientWidth || 375);
       const logicalH = Math.max(1, container.clientHeight || 375);
+      logicalWidth = logicalW;
+      logicalHeight = logicalH;
+
+      const popupCanvas = popupCanvasRef.current;
+      if (popupCanvas && (popupCanvas.width !== logicalW || popupCanvas.height !== logicalH)) {
+        popupCanvas.width = logicalW;
+        popupCanvas.height = logicalH;
+      }
 
       let targetW: number;
       let targetH: number;
@@ -254,10 +278,62 @@ export const SpaceView = () => {
         laserFlash: laserFlash.current,
         targetIndex: targetIndexRef.current,
         missileArmed: missileArmedRef.current,
+        witchspace: witchspaceRef.current,
         warpPulse: didWarp,
         timeSec: nowMs * 0.001,
         dtSec,
       });
+
+      const popupCanvas = popupCanvasRef.current;
+      const pCtx = popupCanvas?.getContext('2d');
+      if (pCtx && popupCanvas) {
+        const POPUP_LIFETIME_MS = 850;
+        const activePopups =
+          inFlight && settingsRef.current.showKillScorePopups
+            ? killPopups.current.filter(p => nowMs - p.createdAtMs < POPUP_LIFETIME_MS)
+            : [];
+        if (activePopups.length !== killPopups.current.length && settingsRef.current.showKillScorePopups) {
+          killPopups.current = activePopups;
+        }
+
+        if (activePopups.length > 0) {
+          pCtx.clearRect(0, 0, logicalWidth, logicalHeight);
+          const fovLogical = Math.min(logicalWidth, logicalHeight) * 1.05;
+          const applyHead =
+            Math.abs(headAim.current.yaw) > 0.0005 || Math.abs(headAim.current.pitch) > 0.0005;
+
+          pCtx.font = 'bold 16px monospace';
+          pCtx.textAlign = 'center';
+          pCtx.textBaseline = 'middle';
+
+          for (const popup of activePopups) {
+            const loc = transformPointForView(popup.location, screen);
+            if (applyHead) {
+              rotate_vec_3d(loc, 0, headAim.current.pitch, headAim.current.yaw);
+            }
+            if (loc.z <= 12) continue;
+
+            const screenX = logicalWidth * 0.5 + (loc.x * fovLogical) / loc.z;
+            const progress = Math.min(1, Math.max(0, (nowMs - popup.createdAtMs) / POPUP_LIFETIME_MS));
+            const screenY = logicalHeight * 0.5 - (loc.y * fovLogical) / loc.z - progress * 26;
+            if (screenX < -24 || screenX > logicalWidth + 24 || screenY < -24 || screenY > logicalHeight + 24) {
+              continue;
+            }
+
+            const alpha = Math.min(1, (1 - progress) * 1.4);
+            pCtx.globalAlpha = alpha;
+            pCtx.fillStyle = '#000000';
+            pCtx.fillText(popup.text, screenX + 1, screenY + 1);
+            pCtx.fillStyle = '#facc15';
+            pCtx.fillText(popup.text, screenX, screenY);
+          }
+          pCtx.globalAlpha = 1;
+          popupCanvasDirty = true;
+        } else if (popupCanvasDirty) {
+          pCtx.clearRect(0, 0, logicalWidth, logicalHeight);
+          popupCanvasDirty = false;
+        }
+      }
     };
 
     animId = requestAnimationFrame(render);
@@ -270,7 +346,7 @@ export const SpaceView = () => {
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       renderer?.dispose();
     };
-  }, [antiAliasEnabled, universe, flightStateRef, skyRotMat, warpPulse, headAim, laserFlash]);
+  }, [antiAliasEnabled, universe, flightStateRef, skyRotMat, warpPulse, headAim, laserFlash, killPopups]);
 
   // Pointer handlers on the 3D viewport (mouse pointer-lock + touch/pen drag-look)
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -413,6 +489,11 @@ export const SpaceView = () => {
         onContextMenu={(e) => { if (isFlightScreen) e.preventDefault(); }}
         style={{ touchAction: 'none' }}
         className={`w-full h-full block touch-none focus:outline-none ${antiAliasEnabled ? '' : 'pixelated'} ${isFlightScreen ? 'cursor-crosshair' : ''}`}
+      />
+
+      <canvas
+        ref={popupCanvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none z-10"
       />
 
       {webglError && (

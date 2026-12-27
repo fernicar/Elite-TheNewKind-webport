@@ -1,10 +1,13 @@
 
 import React, { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { PlanetData, Unit, Equipment, LaserType } from '../types';
+import { PlanetData, Unit, Equipment, LaserType, ShipType, View } from '../types';
 import { describe_planet, describe_inhabitants, capitalise_name, name_planet, generate_planet_data, calc_distance } from '../utils/planet';
+import { getLegalStatusLabel } from '../utils/trade';
+import { getCommanderRating, mission_planet_desc } from '../utils/missions';
 import { NO_OF_STOCK_ITEMS, EQUIPMENT_LIST } from '../constants';
 import { assetManager, AssetKeys } from '../utils/assets';
+import { MissionShipPreview } from './MissionShipPreview';
 import {
   CONTROL_ACTION_LIST,
   ControlAction,
@@ -23,7 +26,7 @@ import {
 
 // --- Commander Status Screen ---
 export const CommanderStatusView = () => {
-  const { commander, dockedPlanet, hyperspacePlanet } = useGame();
+  const { commander, dockedPlanet, hyperspacePlanet, witchspace } = useGame();
   
   const getLaserName = (type: LaserType) => {
       switch(type) {
@@ -40,13 +43,21 @@ export const CommanderStatusView = () => {
       <h2 className="text-center text-yellow-400 border-b border-green-700">COMMANDER {commander.name}</h2>
       
       <div className="grid grid-cols-[3fr_2fr] gap-x-[1px]">
-        <div className="text-right">Present System:</div><div className="text-white">{capitalise_name(name_planet(dockedPlanet))}</div>
+        <div className="text-right">Present System:</div>
+        {witchspace ? (
+          <div className="text-red-400 font-bold">WITCHSPACE</div>
+        ) : (
+          <div className="text-white">{capitalise_name(name_planet(dockedPlanet))}</div>
+        )}
         <div className="text-right">Hyperspace Sys:</div><div className="text-white">{capitalise_name(name_planet(hyperspacePlanet))}</div>
-        <div className="text-right">Condition:</div><div className="text-green-300">Docked</div>
+        <div className="text-right">Condition:</div>
+        <div className={witchspace ? 'text-red-400 font-bold' : 'text-green-300'}>
+          {witchspace ? 'Witchspace' : 'Docked'}
+        </div>
         <div className="text-right">Fuel:</div><div className="text-yellow-400">{(commander.fuel / 10).toFixed(1)} LY</div>
         <div className="text-right">Cash:</div><div className="text-yellow-400">{(commander.credits / 10).toFixed(1)} Cr</div>
-        <div className="text-right">Legal Status:</div><div className="text-white">{commander.legalStatus === 0 ? "Clean" : "Offender"}</div>
-        <div className="text-right">Rating:</div><div className="text-white">Harmless</div>
+        <div className="text-right">Legal Status:</div><div className="text-white">{getLegalStatusLabel(commander.legalStatus)}</div>
+        <div className="text-right">Rating:</div><div className="text-white">{getCommanderRating(commander.score)}</div>
       </div>
       
       <div className="mt-[1px]">
@@ -58,7 +69,11 @@ export const CommanderStatusView = () => {
           {commander.equipment.includes(Equipment.FUEL_SCOOPS) && <li>Fuel Scoops</li>}
           {commander.equipment.includes(Equipment.ESCAPE_POD) && <li>Escape Pod</li>}
           {commander.equipment.includes(Equipment.ENERGY_BOMB) && <li>Energy Bomb</li>}
-          {commander.equipment.includes(Equipment.ENERGY_UNIT) && <li>Extra Energy Unit</li>}
+          {commander.equipment.includes(Equipment.ENERGY_UNIT) &&
+            !commander.equipment.includes(Equipment.NAVAL_ENERGY_UNIT) && <li>Extra Energy Unit</li>}
+          {commander.equipment.includes(Equipment.NAVAL_ENERGY_UNIT) && (
+            <li className="text-cyan-300 font-bold">Naval Energy Unit</li>
+          )}
           {commander.equipment.includes(Equipment.DOCK_COMP) && <li>Docking Computers</li>}
           {commander.equipment.includes(Equipment.GAL_DRIVE) && <li>Galactic Hyperdrive</li>}
           
@@ -166,13 +181,15 @@ export const MarketPricesView = () => {
 
 // --- Planet Data Screen ---
 export const PlanetDataView = () => {
-  const { hyperspacePlanet, dockedPlanet, commander, previewPlanet, clearPreviewPlanet, findPlanetByName } = useGame();
+  const { hyperspacePlanet, dockedPlanet, commander, previewPlanet, clearPreviewPlanet, findPlanetByName, view } = useGame();
   const [showSearch, setShowSearch] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [searchError, setSearchError] = useState('');
 
   const isPreviewing = previewPlanet !== null;
   const activePlanet = previewPlanet?.planet ?? hyperspacePlanet;
+  const activeGalaxyNumber = previewPlanet?.galaxyNumber ?? commander.galaxyNumber;
+  const activeGalaxySeed = previewPlanet?.galaxySeed ?? commander.galaxy;
   const isOtherGalaxy = previewPlanet !== null && previewPlanet.galaxyNumber !== commander.galaxyNumber;
 
   const pData = generate_planet_data(activePlanet);
@@ -190,6 +207,15 @@ export const PlanetDataView = () => {
   ];
 
   const description = describe_planet(activePlanet);
+  const navalIntelText = mission_planet_desc(
+    activePlanet,
+    activeGalaxySeed,
+    activeGalaxyNumber,
+    view === View.DOCKED,
+    dockedPlanet,
+    commander.mission,
+    commander.unlockedIntel
+  );
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -248,6 +274,17 @@ export const PlanetDataView = () => {
           <div className="text-right">Gross Prod:</div><div>{pData.productivity} M CR</div>
           <div className="text-right">Avg Radius:</div><div>{pData.radius} km</div>
         </div>
+
+        {navalIntelText && (
+          <div className="mt-1 mb-1 px-1.5 py-1 border border-amber-500 bg-amber-950/35 text-amber-300 text-[18px] leading-[20px]">
+            <div className="text-yellow-300 font-bold text-[16px] leading-none mb-[2px]">
+              NAVAL INTEL
+            </div>
+            <div className="normal-case text-amber-200">
+              {navalIntelText}
+            </div>
+          </div>
+        )}
 
         <div className="mt-[1px]">
           <span className="normal-case text-justify text-white">
@@ -400,10 +437,14 @@ export const EquipShipView = () => {
             const canAfford = commander.credits >= price;
             const isSelected = idx === selectedIdx;
             
-            // Check if already owned (FUEL is maxed at 7.0 LY = 70)
+            // Check if already owned (FUEL maxed at 7.0 LY = 70; Naval Energy Unit supersedes Extra Energy Unit)
+            const hasNavalEnergyUnit = commander.equipment.includes(Equipment.NAVAL_ENERGY_UNIT);
             let owned = false;
             if (item.id === Equipment.MISSILE) owned = commander.missiles >= 4;
             else if (item.id === Equipment.FUEL) owned = commander.fuel >= 70;
+            else if (item.id === Equipment.ENERGY_UNIT) {
+              owned = commander.equipment.includes(Equipment.ENERGY_UNIT) || hasNavalEnergyUnit;
+            }
             else if (typeof item.id === 'number') owned = commander.equipment.includes(item.id);
 
             const canBuy = !owned && canAfford;
@@ -489,6 +530,10 @@ export const OptionsView = () => {
     touchControls,
     fontStyle,
     scanlines,
+    hideWitchspaceWarning,
+    combatKillScore,
+    debrisKillScore,
+    showKillScorePopups,
   } = settings;
   const [selectedRow, setSelectedRow] = useState(0);
 
@@ -504,13 +549,19 @@ export const OptionsView = () => {
   const touchControlsOpts = ["Off", "On"];
   const fontStyleOpts = FONT_STYLE_LABELS;
   const scanlinesOpts = SCANLINE_LABELS;
+  const witchspaceAlertOpts = ["On", "Hidden"];
+  const killPopupOpts = ["Off", "On"];
 
-  const numSettings = 14;
+  const numSettings = 18;
 
   const increaseBgmVol = () => updateSettings({ bgmVolume: Math.min(100, bgmVolume + 10) });
   const decreaseBgmVol = () => updateSettings({ bgmVolume: Math.max(0, bgmVolume - 10) });
   const increaseSfxVol = () => updateSettings({ sfxVolume: Math.min(100, sfxVolume + 10) });
   const decreaseSfxVol = () => updateSettings({ sfxVolume: Math.max(0, sfxVolume - 10) });
+  const increaseCombatPts = () => updateSettings({ combatKillScore: Math.min(10, combatKillScore + 1) });
+  const decreaseCombatPts = () => updateSettings({ combatKillScore: Math.max(0, combatKillScore - 1) });
+  const increaseDebrisPts = () => updateSettings({ debrisKillScore: Math.min(10, debrisKillScore + 1) });
+  const decreaseDebrisPts = () => updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
 
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -532,6 +583,10 @@ export const OptionsView = () => {
           if (selectedRow === 11 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ fontStyle: (fontStyle + 1) % fontStyleOpts.length });
           if (selectedRow === 12 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ scanlines: (scanlines + 1) % scanlinesOpts.length });
           if (selectedRow === 13 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 14 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
+          if (selectedRow === 15) updateSettings({ combatKillScore: Math.min(10, combatKillScore + 1) });
+          if (selectedRow === 16) updateSettings({ debrisKillScore: Math.min(10, debrisKillScore + 1) });
+          if (selectedRow === 17 && (e.key === 'ArrowRight' || e.key === 'Enter')) updateSettings({ showKillScorePopups: !showKillScorePopups });
       }
       if (e.key === 'ArrowLeft' || e.key === '-') {
           if (selectedRow === 0 && e.key === 'ArrowLeft') updateSettings({ graphics: (graphics - 1 + graphicsOpts.length) % graphicsOpts.length });
@@ -548,6 +603,10 @@ export const OptionsView = () => {
           if (selectedRow === 11 && e.key === 'ArrowLeft') updateSettings({ fontStyle: (fontStyle - 1 + fontStyleOpts.length) % fontStyleOpts.length });
           if (selectedRow === 12 && e.key === 'ArrowLeft') updateSettings({ scanlines: (scanlines - 1 + scanlinesOpts.length) % scanlinesOpts.length });
           if (selectedRow === 13 && e.key === 'ArrowLeft') updateSettings({ touchControls: !touchControls });
+          if (selectedRow === 14 && e.key === 'ArrowLeft') updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning });
+          if (selectedRow === 15) updateSettings({ combatKillScore: Math.max(0, combatKillScore - 1) });
+          if (selectedRow === 16) updateSettings({ debrisKillScore: Math.max(0, debrisKillScore - 1) });
+          if (selectedRow === 17 && e.key === 'ArrowLeft') updateSettings({ showKillScorePopups: !showKillScorePopups });
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -568,6 +627,10 @@ export const OptionsView = () => {
     touchControls,
     fontStyle,
     scanlines,
+    hideWitchspaceWarning,
+    combatKillScore,
+    debrisKillScore,
+    showKillScorePopups,
     updateSettings,
     graphicsOpts.length,
     antiAliasOpts.length,
@@ -690,6 +753,62 @@ export const OptionsView = () => {
         <div className={`flex justify-between cursor-pointer ${selectedRow === 13 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(13); updateSettings({ touchControls: !touchControls }); }}>
             <span>Touch Controls:</span>
             <span>{touchControlsOpts[touchControls ? 1 : 0]}</span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 14 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(14); updateSettings({ hideWitchspaceWarning: !hideWitchspaceWarning }); }}>
+            <span>Witchspace Alert:</span>
+            <span>{witchspaceAlertOpts[hideWitchspaceWarning ? 1 : 0]}</span>
+        </div>
+
+        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 15 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(15)}>
+            <span>Combat Kill Pts:</span>
+            <span className="flex items-center gap-2 select-none">
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(15); increaseCombatPts(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Increase combat kill points"
+                >
+                    +
+                </button>
+                <span className="inline-block w-[3ch] text-center">+{combatKillScore}</span>
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(15); decreaseCombatPts(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Decrease combat kill points"
+                >
+                    -
+                </button>
+            </span>
+        </div>
+
+        <div className={`flex justify-between items-center cursor-pointer ${selectedRow === 16 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => setSelectedRow(16)}>
+            <span>Debris Kill Pts:</span>
+            <span className="flex items-center gap-2 select-none">
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(16); increaseDebrisPts(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Increase debris kill points"
+                >
+                    +
+                </button>
+                <span className="inline-block w-[3ch] text-center">+{debrisKillScore}</span>
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedRow(16); decreaseDebrisPts(); }}
+                    className="px-1 text-yellow-400 hover:bg-green-900 hover:text-white font-bold"
+                    aria-label="Decrease debris kill points"
+                >
+                    -
+                </button>
+            </span>
+        </div>
+
+        <div className={`flex justify-between cursor-pointer ${selectedRow === 17 ? 'bg-red-900 text-white' : 'hover:text-white'}`} onClick={() => { setSelectedRow(17); updateSettings({ showKillScorePopups: !showKillScorePopups }); }}>
+            <span>Kill +Score Popup:</span>
+            <span>{killPopupOpts[showKillScorePopups ? 1 : 0]}</span>
         </div>
       </div>
     </div>
@@ -1213,30 +1332,39 @@ export const DashboardDocsView = () => {
 
 // --- Mission Screen ---
 export const MissionView = () => {
-    const { missionText } = useGame();
-    // Use Agent Blake image if mission includes his intro? 
-    // Simplified: Show if text contains "Agent Blake"
+    const { missionText, pendingMissionId, acceptMission } = useGame();
     const showBlake = missionText.includes("Agent Blake");
+    const showConstrictor = pendingMissionId === 1 || missionText.includes("Constrictor");
 
     return (
         <div className="w-full h-full font-mono text-green-500 uppercase flex flex-col items-center text-[24px] leading-none">
-            <h2 className="text-center text-yellow-400 border-b border-green-700 w-full">
+            <h2 className="text-center text-yellow-400 border-b border-green-700 w-full shrink-0">
                 INCOMING MESSAGE
             </h2>
             
             {showBlake && assetManager.getImage(AssetKeys.BLAKE) && (
-                <div className="border border-green-500 mt-[1px]">
+                <div className="border border-green-500 mt-[2px] shrink-0">
                     <img src={assetManager.getSrc(AssetKeys.BLAKE)} alt="Agent Blake" className="pixelated h-24" />
                 </div>
             )}
+
+            {showConstrictor && (
+                <div className="mt-[2px] shrink-0">
+                    <MissionShipPreview shipType={ShipType.CONSTRICTOR} />
+                </div>
+            )}
             
-            <div className="text-justify text-white whitespace-pre-line mt-[1px]">
+            <div className="flex-1 min-h-0 overflow-y-auto px-2 text-justify text-white whitespace-pre-line mt-[2px] text-[20px] leading-[22px]">
                 {missionText}
             </div>
             
-            <div className="mt-auto text-yellow-400 animate-pulse">
+            <button
+                type="button"
+                onClick={acceptMission}
+                className="shrink-0 mt-[2px] mb-[2px] px-3 py-[2px] border border-yellow-500 bg-black text-yellow-400 hover:bg-yellow-900/40 animate-pulse cursor-pointer uppercase text-[20px]"
+            >
                 Press Space to Continue
-            </div>
+            </button>
         </div>
     );
 };

@@ -1,8 +1,9 @@
 
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { useGame } from '../context/GameContext';
-import { GalaxySeed, Screen } from '../types';
+import { GalaxySeed, Screen, View } from '../types';
 import { name_planet, waggle_galaxy, calc_distance, capitalise_name } from '../utils/planet';
+import { getActiveUnlockedNavalIntel } from '../utils/missions';
 
 // High-DPI multiplier for crisp canvas rendering while preserving 1:1 square pixels
 const RENDER_SCALE = 4;
@@ -49,6 +50,7 @@ export const StarChartView = ({ type }: ChartProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const {
     commander,
+    view,
     dockedPlanet,
     hyperspacePlanet,
     previewPlanet,
@@ -56,12 +58,15 @@ export const StarChartView = ({ type }: ChartProps) => {
     setPreviewPlanet,
     clearPreviewPlanet,
     findPlanetByName,
+    openNavalIntel,
     chartResetCounter,
     galacticHeatMap,
     heatMapInfo,
     showJumpHistory,
     setScreen,
   } = useGame();
+
+  const activeNavalIntel = getActiveUnlockedNavalIntel(commander, dockedPlanet, view === View.DOCKED);
 
   const isPreviewing = previewPlanet !== null;
   const displayedGalaxyNumber = previewPlanet?.galaxyNumber ?? commander.galaxyNumber;
@@ -625,11 +630,25 @@ export const StarChartView = ({ type }: ChartProps) => {
         )}
         
         {/* Footer */}
-        <div className="shrink-0 w-full flex justify-center bg-black text-green-500 z-10 border-t border-green-700">
+        <div className="shrink-0 w-full flex justify-center items-center gap-2 px-2 bg-black text-green-500 z-10 border-t border-green-700">
             {isOtherGalaxy ? (
                 <span className="text-amber-300">{capitalise_name(name_planet(activePlanet))} (GALAXY {displayedGalaxyNumber + 1})</span>
             ) : (
                 <span>{capitalise_name(name_planet(activePlanet))} {(calc_distance(dockedPlanet, activePlanet)/10).toFixed(1)} LY</span>
+            )}
+            {activeNavalIntel && (
+                <button
+                    type="button"
+                    data-testid="naval_intel_button"
+                    onClick={() => {
+                        setShowSearch(false);
+                        setSearchText('');
+                        openNavalIntel();
+                    }}
+                    className="bg-black text-amber-300 border border-amber-500 hover:bg-amber-900/50 uppercase px-2 text-[19px] leading-none"
+                >
+                    NAVAL INTEL
+                </button>
             )}
         </div>
     </div>

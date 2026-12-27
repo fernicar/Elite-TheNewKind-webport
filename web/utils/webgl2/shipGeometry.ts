@@ -314,6 +314,20 @@ export const STATION_BEACONS: Record<number, StationBeaconSpec[]> = {
   ],
 };
 
+// Alternating red/blue GalCop police strobe lights for FLG_POLICE Vipers
+export const POLICE_BEACONS: Record<number, StationBeaconSpec[]> = {
+  [ShipType.VIPER]: [
+    // Dorsal lightbar (red port, blue starboard)
+    { x: -12, y: 17, z: 0, color: '#ff2430', size: 10, mode: 'BLINK', rate: 2.2, phase: 0.0 },
+    { x: 12, y: 17, z: 0, color: '#2080ff', size: 10, mode: 'BLINK', rate: 2.2, phase: Math.PI },
+    // Wingtip strobes (alternating red/blue)
+    { x: -48, y: 0, z: -24, color: '#ff2430', size: 9, mode: 'STROBE', rate: 2.2, phase: 0.0 },
+    { x: 48, y: 0, z: -24, color: '#2080ff', size: 9, mode: 'STROBE', rate: 2.2, phase: Math.PI },
+    // Ventral pursuit strobe
+    { x: 0, y: -17, z: 0, color: '#ff2430', size: 9, mode: 'BLINK', rate: 2.2, phase: Math.PI * 0.5 },
+  ],
+};
+
 // Appends a 10-sided 3D tapered metallic nozzle bell + recessed glowing core + glowing exhaust plume cone
 // UV sentinel (-1, axialT) bypasses the hull SVG atlas and drives plasma turbulence + apex flicker in shaders:
 //   uv.y = 0.0 -> recessed engine throat core disc (no wobble)

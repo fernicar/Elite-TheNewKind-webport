@@ -824,7 +824,7 @@ const MainViewport = () => {
 
       {message && (
         <div className="absolute top-[20%] w-full text-center pointer-events-none z-40">
-          <span className="bg-red-900 text-white border border-red-500 uppercase font-bold text-[24px] shadow-[0_0_10px_red]">{message}</span>
+          <span className="inline-block whitespace-pre-line bg-red-900 text-white border border-red-500 uppercase font-bold text-[24px] leading-tight px-3 py-1 shadow-[0_0_10px_red]">{message}</span>
         </div>
       )}
     </div>
@@ -1882,6 +1882,7 @@ const CONTINUOUS_ACTIONS: ControlAction[] = [
 const GameInterface = () => {
   const { 
       setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump, stationNearby,
+      witchspaceWarningOpen, dismissWitchspaceWarning,
       flightMode, flightStateRef, universe, targetIndex, missileArmed, dockingPermission, invincible,
       message, showTimedMessage,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
@@ -1896,6 +1897,13 @@ const GameInterface = () => {
   } = useGame();
 
   const isDocked = view === View.DOCKED;
+  const [dontShowWitchspaceAgain, setDontShowWitchspaceAgain] = useState(false);
+
+  useEffect(() => {
+    if (witchspaceWarningOpen) {
+      setDontShowWitchspaceAgain(false);
+    }
+  }, [witchspaceWarningOpen]);
 
   useEffect(() => {
     const fontStack = FONT_STYLE_STACKS[settings.fontStyle] ?? FONT_STYLE_STACKS[0];
@@ -1911,6 +1919,13 @@ const GameInterface = () => {
         currentScreen === Screen.RIGHT_VIEW);
 
     const handleKeyDown = (e: KeyboardEvent) => {
+        if (witchspaceWarningOpen) {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+                e.preventDefault();
+                dismissWitchspaceWarning(dontShowWitchspaceAgain);
+            }
+            return;
+        }
         // Let the Remap Keys and Model Viewer screens handle their own key input directly
         if (currentScreen === Screen.REMAP_KEYS || currentScreen === Screen.MODEL_VIEWER) return;
 
@@ -2045,7 +2060,7 @@ const GameInterface = () => {
         window.removeEventListener('keyup', handleKeyUp);
         window.removeEventListener('blur', handleBlur);
     };
-  }, [isDocked, currentScreen, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, activeBindings, heldControls]);
+  }, [isDocked, currentScreen, witchspaceWarningOpen, dontShowWitchspaceAgain, dismissWitchspaceWarning, launch, hyperspace, galacticHyperspace, jumpWarp, setScreen, acceptMission, loadGame, resetGame, toggleAutoPilot, autoPilot, toggleFlightMode, stepIntroShip, fireLaser, activateEnergyBomb, launchEscapePod, fireMissile, targetMissile, cycleNonHostileTarget, unarmMissile, activateECM, activateFuelScoop, activeBindings, heldControls]);
 
   const heldPanelActionsRef = React.useRef<Set<ControlAction>>(new Set());
 
@@ -2789,6 +2804,48 @@ const GameInterface = () => {
                                   CLOSE
                               </button>
                           </div>
+                      </div>
+                  </div>
+              )}
+
+              {/* Witchspace Interdiction Pause Warning Modal */}
+              {witchspaceWarningOpen && (
+                  <div className="absolute inset-0 bg-black/85 z-50 flex items-center justify-center font-mono text-[16px] leading-tight">
+                      <div className="bg-[#111] border-2 border-red-600 px-2.5 py-2 w-[315px] max-h-[360px] overflow-y-auto flex flex-col gap-2 shadow-[0_0_18px_#dc262655]">
+                          <div className="flex justify-between items-center border-b border-red-700 pb-1">
+                              <span className="text-red-400 font-bold uppercase text-[18px]">WITCHSPACE INTERDICTION</span>
+                              <span className="text-yellow-300 text-[13px] font-bold px-1 border border-yellow-600 bg-yellow-950/60">PAUSED</span>
+                          </div>
+
+                          <p className="text-amber-300 text-[14px]">
+                              Thargoid interdiction field collapsed your hyperspace tunnel between stars.
+                          </p>
+
+                          <ul className="list-disc pl-4 flex flex-col gap-1 text-[13px] text-green-400">
+                              <li><span className="text-white font-bold">NO LOCAL SPACE:</span> No Sun, Planet, Station, or F8 Market. Compass is dead.</li>
+                              <li><span className="text-white font-bold">SYSTEMS JAMMED:</span> Drive Jump (J) and Escape Pod are disabled.</li>
+                              <li><span className="text-white font-bold">THARGOID SWARM:</span> Motherships carry heavy shields, ECM, and release Thargons.</li>
+                              <li><span className="text-white font-bold">ALIEN SALVAGE:</span> Destroy carriers to disarm Thargons, then Fuel Scoop them as Alien Items.</li>
+                              <li><span className="text-white font-bold">ESCAPE ROUTE:</span> Select a nearby star (F6) and Hyperspace (H) out. Emergency fuel reserve ensured.</li>
+                          </ul>
+
+                          <label className="flex items-center gap-2 text-[14px] text-gray-300 cursor-pointer select-none border-t border-red-900/70 pt-1.5">
+                              <input
+                                  type="checkbox"
+                                  checked={dontShowWitchspaceAgain}
+                                  onChange={(e) => setDontShowWitchspaceAgain(e.target.checked)}
+                                  className="accent-red-500 w-4 h-4 cursor-pointer"
+                              />
+                              <span className="uppercase">Don&apos;t show this warning again</span>
+                          </label>
+
+                          <button
+                              type="button"
+                              onClick={() => dismissWitchspaceWarning(dontShowWitchspaceAgain)}
+                              className="w-full py-1.5 bg-red-900 hover:bg-red-800 border border-red-400 text-white font-bold uppercase text-[17px] tracking-wide"
+                          >
+                              RESUME COMBAT
+                          </button>
                       </div>
                   </div>
               )}

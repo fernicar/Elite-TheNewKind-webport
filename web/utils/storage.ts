@@ -110,6 +110,10 @@ export interface GameSettings {
   touchControls: boolean;
   fontStyle: number;
   scanlines: number;
+  hideWitchspaceWarning: boolean;
+  combatKillScore: number;
+  debrisKillScore: number;
+  showKillScorePopups: boolean;
 }
 
 export const FONT_STYLE_LABELS = ['Tech Mono', 'System'] as const;
@@ -146,6 +150,10 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
   touchControls: false,
   fontStyle: 0,
   scanlines: 3,
+  hideWitchspaceWarning: false,
+  combatKillScore: 1,
+  debrisKillScore: 0,
+  showKillScorePopups: false,
 };
 
 const getDefaultSettings = (): GameSettings => ({
@@ -183,6 +191,10 @@ export const sanitizeSettings = (parsed: unknown, fallback: GameSettings = getDe
     touchControls: typeof p.touchControls === 'boolean' ? p.touchControls : fallback.touchControls,
     fontStyle: clampInt(p.fontStyle, 0, FONT_STYLE_STACKS.length - 1, fallback.fontStyle),
     scanlines: clampInt(p.scanlines, 0, SCANLINE_LABELS.length - 1, fallback.scanlines),
+    hideWitchspaceWarning: typeof p.hideWitchspaceWarning === 'boolean' ? p.hideWitchspaceWarning : fallback.hideWitchspaceWarning,
+    combatKillScore: clampStepInt(p.combatKillScore, 0, 10, 1, fallback.combatKillScore),
+    debrisKillScore: clampStepInt(p.debrisKillScore, 0, 10, 1, fallback.debrisKillScore),
+    showKillScorePopups: typeof p.showKillScorePopups === 'boolean' ? p.showKillScorePopups : fallback.showKillScorePopups,
   };
 };
 
@@ -284,6 +296,7 @@ export const parseSaveBundle = (rawJson: string): SaveBundle | null => {
       currentCargo: normalizedCargo,
       equipment: candidate.commander.equipment.filter((x: unknown): x is number => typeof x === 'number'),
       jumpHistory: Array.isArray(candidate.commander.jumpHistory) ? candidate.commander.jumpHistory : [],
+      unlockedIntel: Array.isArray(candidate.commander.unlockedIntel) ? candidate.commander.unlockedIntel : [],
     };
 
     const result: SaveBundle = {

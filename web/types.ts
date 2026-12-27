@@ -41,7 +41,8 @@ export enum Equipment {
   FRONT_PULSE, REAR_PULSE, LEFT_PULSE, RIGHT_PULSE,
   FRONT_BEAM, REAR_BEAM, LEFT_BEAM, RIGHT_BEAM,
   FRONT_MINING, REAR_MINING, LEFT_MINING, RIGHT_MINING,
-  FRONT_MILITARY, REAR_MILITARY, LEFT_MILITARY, RIGHT_MILITARY
+  FRONT_MILITARY, REAR_MILITARY, LEFT_MILITARY, RIGHT_MILITARY,
+  NAVAL_ENERGY_UNIT
 }
 
 export enum LaserType {
@@ -73,6 +74,7 @@ export interface Commander {
   marketRnd: number;
   score: number;
   jumpHistory?: { galaxy: number, d: number, b: number }[];
+  unlockedIntel?: { galaxy: number, d: number, b: number }[];
 }
 
 export enum Screen {

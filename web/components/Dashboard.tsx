@@ -7,7 +7,7 @@ import { SvgDashboard } from './SvgDashboard';
 
 const ClassicDashboard = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen } = useGame();
+  const { flightState, commander, universe, targetIndex, missileArmed, ecmActive, condition, currentScreen, witchspace } = useGame();
   
   // Refs for animation loop
   const flightStateRef = useRef(flightState);
@@ -17,6 +17,7 @@ const ClassicDashboard = () => {
   const ecmActiveRef = useRef(ecmActive);
   const conditionRef = useRef(condition);
   const currentScreenRef = useRef(currentScreen);
+  const witchspaceRef = useRef(witchspace);
   
   useEffect(() => { flightStateRef.current = flightState; }, [flightState]);
   useEffect(() => { commanderRef.current = commander; }, [commander]);
@@ -25,6 +26,7 @@ const ClassicDashboard = () => {
   useEffect(() => { ecmActiveRef.current = ecmActive; }, [ecmActive]);
   useEffect(() => { conditionRef.current = condition; }, [condition]);
   useEffect(() => { currentScreenRef.current = currentScreen; }, [currentScreen]);
+  useEffect(() => { witchspaceRef.current = witchspace; }, [witchspace]);
 
   const checkTargetLocked = (target: any) => {
       if (!target) return false;
@@ -169,9 +171,9 @@ const ClassicDashboard = () => {
             ctx.fillRect(screenX - 1, screenHeight - 1, 3, 2);
         });
 
-        // --- Draw Compass ---
+        // --- Draw Compass (hidden in Witchspace) ---
         const station = univ.find(u => u.type === ShipType.CORIOLIS || u.type === ShipType.DODEC);
-        const target = station || univ.find(u => u.type === ShipType.PLANET);
+        const target = witchspaceRef.current ? undefined : (station || univ.find(u => u.type === ShipType.PLANET));
         
         if (target) {
             const dist = Math.sqrt(target.location.x**2 + target.location.y**2 + target.location.z**2);

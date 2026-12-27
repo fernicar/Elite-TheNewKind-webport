@@ -196,7 +196,7 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('planet.c', 'gen_msx_rnd_number', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'generate_planet_data')], '', { ruleScope: 'helper' }),
   gp('planet.c', 'waggle_galaxy', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'waggle_galaxy')], '', { ruleScope: 'helper' }),
   gp('planet.c', 'find_planet', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'find_planet')], '', { ruleScope: 'helper' }),
-  gp('planet.c', 'find_planet_number', 'partial', 'Planets & Galaxy', [t('web/utils/planet.ts', 'find_planet')], 'find_planet resolves seed; explicit 0-255 index lookup helper omitted', { ruleScope: 'helper' }),
+  gp('planet.c', 'find_planet_number', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'find_planet_number')], '', { ruleScope: 'helper' }),
   gp('planet.c', 'name_planet', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'name_planet')], '', { ruleScope: 'helper' }),
   gp('planet.c', 'capitalise_name', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'capitalise_name')], '', { ruleScope: 'helper' }),
   gp('planet.c', 'describe_inhabitants', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'describe_inhabitants')], '', { ruleScope: 'helper' }),
@@ -211,14 +211,15 @@ export const PARITY_MANIFEST = Object.fromEntries([
     rule: r('Dynamic Market Economy', 'System prices and stock scale with Economy (Industrial sells machinery cheap, Agricultural sells food/furs cheap) + marketRnd per jump.'),
   }),
   gp('trade.c', 'set_stock_quantities', 'matched', 'Trade, Cargo & Scooping', [t('web/utils/trade.ts', 'generate_stock_market')], '', { ruleScope: 'helper' }),
-  gp('trade.c', 'carrying_contraband', 'missing', 'Aggression & Crime', [], 'Contraband check (Slaves/Narcotics/Firearms -> adds to cmdr.legalStatus on launch_player & increases police spawns) is NOT implemented', {
-    newkindIncomplete: 'Original newkind-master.zip only penalizes carrying contraband on launch without customs scan dialog or confiscation',
+  gp('trade.c', 'carrying_contraband', 'matched', 'Aggression & Crime', [t('web/utils/trade.ts', 'carrying_contraband'), t('web/utils/trade.ts', 'apply_contraband_penalty'), t('web/utils/trade.ts', 'getLegalStatusLabel'), t('web/context/GameContext.tsx', 'launch')], 'Uses saturated addition (0..255) on launch instead of 6502 bitwise OR (|=), eliminating bit-overlap dead zones', {
+    newkindIncomplete: 'Original newkind-master.zip used 8-bit bitwise OR (legal_status |= contraband), causing bit-overlap dead zones where extra illegal cargo could fail to increase legal_status',
+    rule: r('Contraband & Legal Record', 'Launching with Slaves, Narcotics, or Firearms adds (Slaves + Narcotics)*2 + Firearms to legalStatus (0 Clean, 1-50 Offender, >= 51 Fugitive) and triggers a launch HUD warning.', 'contraband = (Slaves + Narcotics)*2 + Firearms'),
   }),
   gp('trade.c', 'total_cargo', 'matched', 'Trade, Cargo & Scooping', [t('web/utils/swat.ts', 'scoop_item'), t('web/context/GameContext.tsx', 'buyGood')], '', {
     rule: r('Cargo Hold Limits', 'Standard hold fits 20t (35t with Large Cargo Bay). Gold (kg), Platinum (kg), and Gem-Stones (g) do not occupy tonnage slots.', 'cargoCapacity = 20t | 35t'),
   }),
-  gp('trade.c', 'scoop_item', 'partial', 'Trade, Cargo & Scooping', [t('web/utils/swat.ts', 'scoop_item'), t('web/utils/swat.ts', 'evaluate_fuel_scoop')], 'Includes collision scooping (y < 20) + [SCOP] educational button flow; diverges from C ship_count[] decrement', {
-    rule: r('Fuel Scoop & Cargo Capture', 'With Fuel Scoops fitted and hold space: captures Cargo (random 0-7), Alloys, Minerals (Rock), or Slaves (Escape Pod) when under belly (y < 20) or on [SCOP] within range 650. [SCOP] warns step-by-step instead of crashing.', 'range <= 650, y < 20'),
+  gp('trade.c', 'scoop_item', 'partial', 'Trade, Cargo & Scooping', [t('web/utils/swat.ts', 'scoop_item'), t('web/utils/swat.ts', 'evaluate_fuel_scoop')], 'Includes collision scooping (y < 20) + [SCOP] educational button flow and Alien Items (16) from disarmed Thargons; diverges from C ship_count[] decrement', {
+    rule: r('Fuel Scoop & Cargo Capture', 'With Fuel Scoops fitted and hold space: captures Cargo (random 0-7), Alloys, Minerals (Rock), Slaves (Escape Pod), or disarmed Thargons (1t Alien Items) when under belly (y < 20) or on [SCOP] within range 650.', 'range <= 650, y < 20, Tharglet -> Alien Items'),
   }),
 
   // --- docked.c (29) ---
@@ -234,7 +235,9 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('docked.c', 'display_galactic_chart', 'matched', 'Docked Screens', [t('web/components/StarCharts.tsx', 'StarChartView')], '', { ruleScope: 'helper' }),
   gp('docked.c', 'display_data_on_planet', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'PlanetDataView')], '', { ruleScope: 'helper' }),
   gp('docked.c', 'laser_type', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'CommanderStatusView')], '', { ruleScope: 'helper' }),
-  gp('docked.c', 'display_commander_status', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'CommanderStatusView')], '', { ruleScope: 'helper' }),
+  gp('docked.c', 'display_commander_status', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'CommanderStatusView'), t('web/utils/missions.ts', 'getCommanderRating')], '', {
+    rule: r('Combat Rank & Status', '9 combat ranks from score thresholds: Harmless (0), Mostly Harmless (8), Poor (16), Average (32), Above Average (64), Competent (128), Dangerous (512), Deadly (2560), Elite (6400). Displays Naval Energy Unit once awarded.', '0, 8, 16, 32, 64, 128, 512, 2560, 6400'),
+  }),
   tech('docked.c', 'display_stock_price', 'Docked Screens'),
   tech('docked.c', 'highlight_stock', 'Docked Screens'),
   gp('docked.c', 'select_previous_stock', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'MarketPricesView')], '', { ruleScope: 'helper' }),
@@ -276,14 +279,16 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('options.c', 'display_options', 'matched', 'Docked Screens', [t('web/components/InfoViews.tsx', 'OptionsView')], '', { ruleScope: 'helper' }),
 
   // --- missions.c (7) ---
-  gp('missions.c', 'mission_planet_desc', 'missing', 'Missions', [], 'Dynamic mission override descriptions for Constrictor/Thargoid targets (e.g. Xeer/Arexe/Usleron rumors) are not wired into PlanetDataView'),
-  gp('missions.c', 'constrictor_mission_brief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief')], '', { ruleScope: 'helper' }),
+  gp('missions.c', 'mission_planet_desc', 'matched', 'Missions', [t('web/utils/missions.ts', 'mission_planet_desc'), t('web/utils/missions.ts', 'getActiveUnlockedNavalIntel'), t('web/components/StarCharts.tsx', 'StarChartView'), t('web/components/InfoViews.tsx', 'PlanetDataView')], 'Unlocks Constrictor clue rumors as you dock at rumor worlds (without spoiling unvisited planets) and surfaces [NAVAL INTEL] in charts', {
+    rule: r('Naval Intel Rumors', 'During Mission 1 (Constrictor), docking at clue systems unlocks their Naval Intel rumor (Xeer -> Reesdice -> Arexe -> G2 -> Errius -> Inbibe -> Ausar -> Usleri -> Orarra) on F7 and via [NAVAL INTEL] in F5/F6 without disturbing your hyperspace target.', 'mission == 1 & (docked || visited)'),
+  }),
+  gp('missions.c', 'constrictor_mission_brief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief'), t('web/components/MissionShipPreview.tsx', 'MissionShipPreview')], '', { ruleScope: 'helper' }),
   gp('missions.c', 'constrictor_mission_debrief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief'), t('web/context/GameContext.tsx', 'acceptMission')], '', { ruleScope: 'helper' }),
   gp('missions.c', 'thargoid_mission_first_brief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief')], '', { ruleScope: 'helper' }),
   gp('missions.c', 'thargoid_mission_second_brief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief')], '', { ruleScope: 'helper' }),
   gp('missions.c', 'thargoid_mission_debrief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief'), t('web/context/GameContext.tsx', 'acceptMission')], '', { ruleScope: 'helper' }),
-  gp('missions.c', 'check_mission_brief', 'partial', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief'), t('web/context/GameContext.tsx', 'dock')], 'Trigger checks score & galaxy, EXCEPT Constrictor destruction never advances commander.mission=2 in swat.ts/GameContext!', {
-    rule: r('Special Naval Missions', 'Mission 1 (Constrictor) offers in Galaxy 1 at score >= 256; Mission 2 (Thargoid Plans) in Galaxy 3 at score >= 1280 (awards Energy Unit).', 'm1 >= 256 (G1), m2 >= 1280 (G3)'),
+  gp('missions.c', 'check_mission_brief', 'matched', 'Missions', [t('web/utils/missions.ts', 'checkMissionBrief'), t('web/context/GameContext.tsx', 'dock'), t('web/context/GameContext.tsx', 'acceptMission')], 'Offers Mission 1 in G1-2 at score >= 256, sets mission=2 on Constrictor kill for +5000.0 Cr / +256 score debrief, then offers Mission 2 in G3 at score >= 1280 (Ceerdi -> Birera for +256 score & Naval Energy Unit)', {
+    rule: r('Special Naval Missions', 'Mission 1 (Constrictor): G1-2 at score >= 256 (+5000.0 Cr & +256 score on kill debrief). Mission 2 (Thargoid Plans): G3 at score >= 1280 -> Ceerdi -> Birera (+256 score & Naval Energy Unit).', 'M1 >= 256 (G1-2), M2 >= 1280 (G3)'),
   }),
 
   // --- pilot.c (8) ---
@@ -319,8 +324,8 @@ export const PARITY_MANIFEST = Object.fromEntries([
     newkindIncomplete: 'Original C passively refills 1 unit/tick at cabin_temp >= 224 with minimal player guidance',
     rule: r('Solar Heat & Sun-Skimming', 'Approaching a Sun heats cabinTemp 30 -> 255 (128 Yellow, >192 Red, 255 fatal). With Fuel Scoops: skims +0.1 LY every 8 ticks at temp >= 224, or +1.0 LY via [SCOP] at dist <= 65000 / temp >= 140.', 'CT >= 224 passive skim, CT >= 140 [SCOP]'),
   }),
-  gp('space.c', 'regenerate_shields', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', {
-    rule: r('Shield & Energy Recharge', 'Every 8 ticks: if energy > 127, transfers +1 energy each to Front/Aft shields (max 255). Energy recharges +1 (+2 with Extra Energy Unit) per 8 ticks.', '8-tick cycle, E > 127'),
+  gp('space.c', 'regenerate_shields', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider'), t('web/components/InfoViews.tsx', 'EquipShipView')], '8-tick shield recharge (+1 base, +2 Extra Energy Unit, +3 Naval Energy Unit); Equip Ship prevents downgrading Naval Unit back to Extra Energy Unit', {
+    rule: r('Shield & Energy Recharge', 'Every 8 ticks: if energy > 127, transfers +1 energy each to Front/Aft shields (max 255). Energy recharges +1 (+2 Extra Energy Unit, +3 Naval Energy Unit) per 8 ticks.', '8-tick cycle, +1/+2/+3 energy'),
   }),
   gp('space.c', 'decrease_energy', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', { ruleScope: 'helper' }),
   gp('space.c', 'damage_ship', 'partial', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], 'Applies shield/energy damage, but omits equipment damage or cargo loss on unshielded hits', {
@@ -362,15 +367,22 @@ export const PARITY_MANIFEST = Object.fromEntries([
   }),
   tech('space.c', 'display_hyper_status', 'Docked Screens', 'Skipped because hyperspace executes immediately on activation'),
   gp('space.c', 'rotate_byte_left', 'matched', 'Planets & Galaxy', [t('web/utils/planet.ts', 'rot_byte')], '', { ruleScope: 'helper' }),
-  gp('space.c', 'enter_next_galaxy', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace')], 'Advances galaxyNumber & seed and jumps to (0x60,0x60), but does NOT clear cmdr.legalStatus to 0 like original C!'),
-  gp('space.c', 'enter_witchspace', 'missing', 'Flight, Jump & Hyperspace', [], 'Random ~0.78% misjump or pitching up during hyperspace countdown dropping player into Witchspace with 1-4 Thargoids is NOT implemented'),
-  gp('space.c', 'complete_hyperspace', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'hyperspace'), t('web/utils/space.ts', 'spawn_hyperspace_universe')], 'Halving legalStatus on hyperspace jump (cmdr.legal_status /= 2) and witchspace misjump are NOT implemented'),
+  gp('space.c', 'enter_next_galaxy', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'galacticHyperspace')], 'Advances galaxyNumber & seed, jumps to (0x60,0x60), and clears cmdr.legalStatus = 0', {
+    rule: r('Galactic Jump Record Wipe', 'Jumping to the next galaxy via Galactic Hyperdrive clears legalStatus back to Clean (0).', 'legalStatus = 0'),
+  }),
+  gp('space.c', 'enter_witchspace', 'matched', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'corrupt_witchspace_planet'), t('web/utils/space.ts', 'should_trigger_witchspace'), t('web/utils/space.ts', 'compute_witchspace_safe_fuel'), t('web/context/GameContext.tsx', 'hyperspace'), t('web/components/InfoViews.tsx', 'CommanderStatusView')], 'Triggers on full pitch-up (climb >= MAX_CLIMB) or ~0.78% random roll (> 253); XORs sector b^31, spawns 1-4 Thargoids in dark starless Witchspace, enforces F8/DJMP/ESCP locks & compass suppression, pauses with an optional Interdiction warning modal, and guarantees emergency fuel >= nearest reachable star', {
+    newkindIncomplete: 'Original newkind-master.zip deducted fuel before a random misjump without a reachability floor, which could strand the player at 0.0 LY in Witchspace with no Sun to scoop',
+    rule: r('Witchspace Misjump & Locks', 'Pitching full up (climb >= 8) on Hyperspace or rolling > 253 (~0.78%) drops you into Witchspace with 1-4 Thargoids. Compass is dead; Sun, Planet, Station, F8 Market, Drive Jump (J), and Escape Pod are unavailable. Emergency fuel always suffices to reach the nearest star.', 'climb >= 8 || rand > 253, fuel >= nearestStar'),
+  }),
+  gp('space.c', 'complete_hyperspace', 'matched', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'hyperspace'), t('web/utils/space.ts', 'spawn_hyperspace_universe'), t('web/utils/space.ts', 'compute_witchspace_safe_fuel')], 'Deducts fuel, halves legalStatus (floor(legalStatus/2)), rerolls marketRnd, branches to Witchspace misjump on climb >= MAX_CLIMB or roll > 253, otherwise spawns destination planet & sun', {
+    rule: r('Hyperspace Record Decay & Arrival', 'Every hyperspace jump halves your legalStatus (floor(legalStatus / 2)), consumes distance fuel, rerolls local market prices, and checks for Witchspace misjump.', 'legalStatus = floor(legalStatus / 2)'),
+  }),
   gp('space.c', 'countdown_hyperspace', 'missing', 'Flight, Jump & Hyperspace', [], '15-second in-flight hyperspace countdown while combat continues is omitted (jumps immediately)'),
   gp('space.c', 'jump_warp', 'matched', 'Flight, Jump & Hyperspace', [t('web/utils/space.ts', 'evaluate_jump_warp'), t('web/utils/space.ts', 'jump_warp'), t('web/context/GameContext.tsx', 'jumpWarp')], 'Matches 57344 ship/station bubble, non-debris filter, 75001 planet/sun lock, min(1024, dist-75000) step, mcount &= 63', {
     rule: r('Drive Jump (J / DJMP)', 'Leaps min(1024, nearest - 75000) forward. Mass-locked if Autopilot, Witchspace, Planet/Sun < 75001, or non-debris ship/station <= 57344. Asteroids, cargo, alloys, rocks, pods & wrecks never mass-lock.', 'planet/sun >= 75001, ship/station > 57344'),
   }),
-  gp('space.c', 'launch_player', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launch'), t('web/utils/space.ts', 'spawn_initial_universe')], 'Spawns planet ahead (+65536) and station behind (-320); omits flight_roll=-15 initial spin and cmdr.legal_status |= carrying_contraband()', {
-    rule: r('Station Launch', 'Launches out the station bay with Planet at +65536 ahead, spinning station -320 behind, speed 12, Battle mode, and full shields.'),
+  gp('space.c', 'launch_player', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launch'), t('web/utils/space.ts', 'spawn_initial_universe')], 'Spawns planet ahead (+65536), station behind (-320), and applies contraband legalStatus penalty; omits flight_roll=-15 initial spin', {
+    rule: r('Station Launch', 'Launches out the station bay with Planet at +65536 ahead, spinning station -320 behind, speed 12, Battle mode, full shields, and contraband legal check.'),
   }),
   gp('space.c', 'engage_docking_computer', 'matched', 'Docking & Autopilot', [t('web/context/GameContext.tsx', 'toggleAutoPilot')], '', { ruleScope: 'helper' }),
 
@@ -394,10 +406,12 @@ export const PARITY_MANIFEST = Object.fromEntries([
   gp('swat.c', 'make_angry', 'matched', 'Aggression & Crime', [t('web/utils/swat.ts', 'make_angry'), t('web/context/GameContext.tsx', 'fireLaser'), t('web/context/GameContext.tsx', 'fireMissile')], 'Sets FLG_ANGRY plus rotx=4 and acceleration=2 evasive jolt on ships (> ROCK), ignoring FLG_INACTIVE', {
     rule: r('Provoking Ships & Stations', 'Attacking any active ship (> ROCK) sets FLG_ANGRY with evasive pitch (rotx=4) & thrust (accel=2). Attacking a station turns it hostile.', 'rotx = 4, accel = 2, FLG_ANGRY'),
   }),
-  gp('swat.c', 'explode_object', 'partial', 'Combat & Weapons', [t('web/utils/swat.ts', 'explode_object')], 'Plays explode & spawns loot, but increments score without Right On Commander milestone check every 256 pts and never sets cmdr.mission=2 on CONSTRICTOR kill', {
-    rule: r('Combat Bounties & Salvage', 'Bounty credits pay out ONLY on kills with FLG_DEAD (never on landed shuttles or scooped cargo). Exploding ships drop 0-3 Cargo/Alloys; Asteroids drop 0-3 Rocks.'),
+  gp('swat.c', 'explode_object', 'matched', 'Combat & Weapons', [t('web/utils/swat.ts', 'explode_object'), t('web/utils/swat.ts', 'calculateKillScoreAward'), t('web/utils/swat.ts', 'didCrossRankMilestone'), t('web/context/GameContext.tsx', 'GameProvider')], 'Awards configurable Combat Kill Pts (+1 default, ships/drones/missiles/asteroids) & Debris Kill Pts (0 default, Cargo/Alloy/Rock/Boulder) with optional +N 3D popup, checks 256-pt RIGHT ON COMMANDER! rank milestones, and sets mission=2 on Constrictor kill', {
+    rule: r('Kill Score, Rank Milestones & Bounties', 'Combat kills award Combat Kill Pts (default +1, F11 configurable 0-10); debris defaults to 0. Crossing any 256-pt step alerts RIGHT ON COMMANDER! + rank promotions. Destroying Constrictor advances mission = 2; bounty pays only on FLG_DEAD kills.', 'step = 256, mission = 2 on Constrictor'),
   }),
-  gp('swat.c', 'check_target', 'partial', 'Combat & Weapons', [t('web/utils/swat.ts', 'check_target'), t('web/context/GameContext.tsx', 'fireLaser')], 'Laser hit triggers on fireLaser press (missing beam duration / weapon heat shutdown threshold at 242 and asteroid rock spawning flags)'),
+  gp('swat.c', 'check_target', 'partial', 'Combat & Weapons', [t('web/utils/swat.ts', 'check_target'), t('web/utils/swat.ts', 'evaluateLaserDamage'), t('web/context/GameContext.tsx', 'fireLaser')], 'Enforces Military-Laser-only damage on Constrictor/Cougar shields (non-Military deals 0 + warning; Military deals 1/4); laser triggers on fireLaser press without beam duration countdown', {
+    rule: r('Laser Hits & Constrictor Armor', 'Lasers hit centered crosshair targets and split asteroids into boulders. Constrictor/Cougar shields block non-Military lasers (0 dmg + warning) and cut Military Laser hits to 1/4.', 'Non-Mil = 0 dmg, Military = floor(dmg/4)'),
+  }),
   gp('swat.c', 'activate_ecm', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'activateECM')], '', {
     rule: r('E.C.M. Missile Jammer', 'Fires for 32 ticks (drains 0.5 energy/tick), destroying all active missiles in space.', '32 ticks, -0.5 energy/tick'),
   }),
@@ -410,15 +424,15 @@ export const PARITY_MANIFEST = Object.fromEntries([
     rule: r('Missile Launch', 'Launches missile forward at max(20, 2x ship speed) homing onto locked target and provoking target via make_angry().', 'vel >= max(20, 2*speed)'),
   }),
   gp('swat.c', 'track_object', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'track_object')], '', { ruleScope: 'helper' }),
-  gp('swat.c', 'missile_tactics', 'partial', 'Combat & Weapons', [t('web/utils/swat.ts', 'missile_tactics')], 'Matches homing & ECM destruction; lacks NPC ship ECM firing (FLG_HAS_ECM) against player missiles', {
-    rule: r('Missile Homing & Detonation', 'Homing missiles steer toward target each tick and detonate on impact (< 256 axis box), destroying non-station targets. Destroyed immediately by active E.C.M.'),
+  gp('swat.c', 'missile_tactics', 'matched', 'Combat & Weapons', [t('web/utils/swat.ts', 'missile_tactics')], 'Matches homing steering, detonation (< 256 axis box), player ECM destruction, and NPC FLG_HAS_ECM jamming (roll < 16/256)', {
+    rule: r('Missile Homing & NPC E.C.M.', 'Homing missiles steer toward targets and detonate inside 256 units, destroying non-station ships. Any ship with FLG_HAS_ECM can trigger ECM (< 16/256 per tick) to destroy homing missiles in flight.', 'detonate < 256, NPC ECM < 16/256'),
   }),
   gp('swat.c', 'launch_shuttle', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'launch_shuttle')], 'Runs when ((un^mcount)&7)==0 at friendly station: 0 shuttles/transporters active and rand255()>=253 (~1.17%/8 ticks); launches with FLG_HAS_ECM | FLG_FLY_TO_PLANET, vel=32, bravery=113', {
     rule: r('Station Shuttle Schedule', 'Friendly stations with 0 shuttles/transporters active check every 8 ticks (rand >= 253, ~1.17%) to launch a Shuttle or Transporter bound for the planet.', '1 per system, rand >= 253 / 8 ticks'),
   }),
-  gp('swat.c', 'tactics', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'tactics')], 'Matches 8-tick schedule, FLG_SLOW, FLG_POLICE >= 64 aggro, Hermit/Anaconda launches, Tharglet idle, escape capsule, and planet landing despawn (FLG_REMOVE); FLG_FLY_TO_STATION return shuttles unimplemented', {
+  gp('swat.c', 'tactics', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'tactics')], 'Matches 8-tick schedule, FLG_SLOW, FLG_POLICE >= 64 aggro, Hermit/Anaconda/Thargoid/NPC drone & missile bays (< half energy), immediate orphan Tharglet disarm + halving velocity, escape capsule, and planet landing despawn; FLG_FLY_TO_STATION return shuttles unimplemented', {
     newkindIncomplete: 'Original swat.c:658-674 has a brace bug spawning Vipers at friendly stations instead of launch_shuttle(), lacks planet landing despawn (causing NPCs to fly straight through planet), and leaves FLG_FLY_TO_STATION return trips unfinished',
-    rule: r('AI Behavior & Police Aggro', 'AI runs every 8 ticks/slot; FLG_SLOW skips ~80% turns (rand > 50). Police turn ANGRY at legalStatus >= 64. Angry stations launch up to 4 Vipers (rand >= 240). Shuttles land cleanly at <= 25500 of planet.', 'police aggro >= 64, maxVipers = 4, land <= 25500'),
+    rule: r('AI Behavior, Drone Bays & Aggro', 'AI runs every 8 ticks; FLG_SLOW skips ~80% turns. Below 50% energy, Thargoids launch Thargons and armed ships fire missiles (unless ECM is active). Killing all Thargoids immediately disarms surviving Thargons into scoopable Alien Items.', 'police >= 64, drones/missiles < 50% HP'),
   }),
   tech('swat.c', 'draw_laser_lines', 'Rendering & Platform Technicals'),
   gp('swat.c', 'fire_laser', 'partial', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'fireLaser')], 'Damage/energy/heat work, but omits original exact heat+8/overheat & per-frame beam hit timing', {
@@ -426,17 +440,31 @@ export const PARITY_MANIFEST = Object.fromEntries([
   }),
   gp('swat.c', 'cool_laser', 'matched', 'Combat & Weapons', [t('web/context/GameContext.tsx', 'GameProvider')], '', { ruleScope: 'helper' }),
   gp('swat.c', 'create_other_ship', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_other_ship')], 'Applies INITIAL_FLAGS; always spawns ahead at z=12000 instead of conditional front/behind spawn'),
-  gp('swat.c', 'create_thargoid', 'missing', 'AI & Station Launches', [], 'Dedicated Thargoid + Tharglet formation spawning (and spawning Tharglets in tactics) is NOT implemented (only debug spawn exists)'),
+  gp('swat.c', 'create_thargoid', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_thargoid'), t('web/data/shipData.ts', 'SHIP_DATA')], 'Preserves INITIAL_FLAGS (FLG_BOLD) via |= FLG_ANGRY | FLG_HAS_ECM, sets bravery=113, uses authentic Thargoid stats (240 energy, 6 Thargons, 18 laser, 50.0 Cr), and launches a ~75% initial Thargon escort (roll > 64)', {
+    newkindIncomplete: 'Original swat.c:1032 used flags = FLG_ANGRY | FLG_HAS_ECM, overwriting INITIAL_FLAGS[SHIP_THARGOID] (FLG_BOLD)',
+    rule: r('Thargoid Warships & Escorts', 'Thargoids spawn with 240 energy, ECM, 18 laser damage, 50.0 Cr bounty, up to 6 internal Thargon drones, and a ~75% chance (roll > 64) of launching an immediate escort Thargon.', '240 HP, 50.0 Cr, escort > 64/255'),
+  }),
   gp('swat.c', 'create_cougar', 'missing', 'AI & Station Launches', [], 'Cloaked Cougar rare encounter (FLG_POLICE | FLG_CLOAKED, drops Cloaking Device) is NOT implemented', {
     newkindIncomplete: 'Original swat.c:1079 leaves Cougar cloaking/activation unfinished and partially commented out',
   }),
   gp('swat.c', 'create_trader', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Simplified trader spawn inside random_encounter without FLG_FLY_TO_STATION return route'),
-  gp('swat.c', 'create_lone_hunter', 'missing', 'AI & Station Launches', [], 'Lone hunter pirate/bounty hunter ambush spawn (outside government pack) is NOT implemented'),
-  gp('swat.c', 'check_for_asteroids', 'missing', 'AI & Station Launches', [], 'Periodic ambient asteroid/boulder field generation is NOT implemented'),
-  gp('swat.c', 'check_for_cops', 'missing', 'Aggression & Crime', [], 'Government/legal_status-based Viper police interception (launching FLG_ANGRY Vipers when Offender/Fugitive!) is NOT implemented'),
-  gp('swat.c', 'check_for_others', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Ignores system government danger level (Anarchy vs Corporate State pirate pack count) and Constrictor mission encounter'),
-  gp('swat.c', 'random_encounter', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Replaces C check_for_cops/others/asteroids with flat trader (1/8) or pirate (28/256) roll only when station absent & mcount==0', {
-    rule: r('Deep-Space Encounters', 'Every 256 ticks with no station active and < 6 ships: 1/8 chance trader (Cobra3-Python) or ~11% (28/256) chance hostile pirate (Sidewinder-Cobra3 Lone).'),
+  gp('swat.c', 'create_lone_hunter', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'create_lone_hunter')], 'Preserves INITIAL_FLAGS via |= FLG_ANGRY (fixing C = overwrite) and spawns Constrictor at Orarra in Galaxy 2 during Mission 1', {
+    newkindIncomplete: 'Original swat.c:1067 did flags = FLG_ANGRY, overwriting INITIAL_FLAGS (such as FLG_POLICE on Fer-de-Lance)',
+    rule: r('Lone Hunters & Constrictor Ambush', 'Spawns a hostile Cobra Mk III Lone through Moray Starboat (or the Constrictor at Orarra in Galaxy 2 during Mission 1) with ECM chance (> 200/255).'),
+  }),
+  gp('swat.c', 'check_for_asteroids', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'check_for_asteroids')], 'Spawns tumbling Asteroids (max 3 active) or rare Rock Hermits (> 253/255) on deep-space roll < 35/256', {
+    rule: r('Deep-Space Asteroid Fields', 'When fewer than 3 asteroids exist, a roll < 35/256 spawns a tumbling Asteroid (velocity 8, rotx 16, rotz +-127) or a rare Rock Hermit (> 253/255).', 'roll < 35, maxAsteroids = 3'),
+  }),
+  gp('swat.c', 'check_for_cops', 'matched', 'Aggression & Crime', [t('web/utils/swat.ts', 'check_for_cops'), t('web/context/GameContext.tsx', 'GameProvider'), t('web/utils/webgl2/shipGeometry.ts', 'POLICE_BEACONS')], 'Preserves FLG_BOLD | FLG_POLICE | FLG_ANGRY (fixing C = overwrite), uses saturated offense sum, flashes red/blue strobes, and penalizes Viper kills (+64 legalStatus, 0 Cr bounty)', {
+    newkindIncomplete: 'Original swat.c:1124 did flags = FLG_ANGRY (clobbering INITIAL_FLAGS FLG_BOLD | FLG_POLICE) and bitwise-ORed offense |= legal_status',
+    rule: r('GalCop Deep-Space Patrols', 'In deep space, offense = min(255, contraband*2 + legalStatus when no Viper active) rolls against 0-255 to dispatch a flashing red/blue Police Viper. Destroying any Viper adds +64 legalStatus (Fugitive) and pays 0 Cr bounty.', 'roll < min(255, contraband*2 + legalStatus)'),
+  }),
+  gp('swat.c', 'check_for_others', 'matched', 'AI & Station Launches', [t('web/utils/swat.ts', 'check_for_others'), t('web/utils/swat.ts', 'has_active_hostiles')], 'Weights spawns by planet government (0 Anarchy = 100% down to 7 Corporate State ~4.4%), staggers 1-4 pack ships by 320 units (fixing C overlap), preserves INITIAL_FLAGS via |=, and checks live hostiles instead of sticky in_battle', {
+    newkindIncomplete: 'Original swat.c:1173 spawned all 1-4 pack pirates on identical (x, y, z) coordinates causing mid-air collisions, clobbered INITIAL_FLAGS via flags = FLG_ANGRY, and never reset in_battle when enemies died',
+    rule: r('Government-Weighted Pirate Packs', 'Anarchy (gov 0) always triggers; safer governments gate by (rnd < 90 && (rnd & 7) >= gov). Triggers Lone Hunter (< 100/255) or a staggered 1-4 ship Sidewinder-Cobra3 Lone pack while no hostiles remain active.', 'gov == 0 || (rnd < 90 && (rnd & 7) >= gov)'),
+  }),
+  gp('swat.c', 'random_encounter', 'partial', 'AI & Station Launches', [t('web/utils/swat.ts', 'random_encounter')], 'Suppresses encounters in Witchspace, runs deep-space Thargoid intercept (roll==136 & (planetZ&0x3e)!=0) + Mission 5 Thargoid ambush (roll>=200), trader (1/8), asteroids, police, and government-weighted pirates; omits Cougar spawn', {
+    rule: r('Deep-Space Encounters', 'Outside Witchspace, every 256 ticks with no station & < 6 ships: rare deep-space Thargoid (roll=136), Mission 5 Thargoid ambush (>= 200), 1/8 trader, asteroids/Hermits, GalCop check_for_cops, and pirate packs when unengaged.'),
   }),
   gp('swat.c', 'abandon_ship', 'partial', 'Flight, Jump & Hyperspace', [t('web/context/GameContext.tsx', 'launchEscapePod')], 'Delegates immediately to launchEscapePod/dock rather than timed abandon sequence', { ruleScope: 'helper' }),
 ]);

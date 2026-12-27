@@ -78,6 +78,40 @@ export function find_planet(cx: number, cy: number, galaxy: GalaxySeed): GalaxyS
   return planet;
 }
 
+export function find_planet_number(planet: GalaxySeed, galaxy: GalaxySeed): number {
+  const glx = { ...galaxy };
+  for (let i = 0; i < 256; i++) {
+    if (
+      planet.a === glx.a &&
+      planet.b === glx.b &&
+      planet.c === glx.c &&
+      planet.d === glx.d &&
+      planet.e === glx.e &&
+      planet.f === glx.f
+    ) {
+      return i;
+    }
+    waggle_galaxy(glx);
+    waggle_galaxy(glx);
+    waggle_galaxy(glx);
+    waggle_galaxy(glx);
+  }
+  return -1;
+}
+
+export function getGalaxySeedForNumber(
+  currentSeed: GalaxySeed,
+  currentGalaxyNumber: number,
+  targetGalaxyNumber: number
+): GalaxySeed {
+  let seed = { ...currentSeed };
+  const steps = ((targetGalaxyNumber - currentGalaxyNumber) % 8 + 8) % 8;
+  for (let i = 0; i < steps; i++) {
+    seed = next_galaxy(seed);
+  }
+  return seed;
+}
+
 export function name_planet(glx: GalaxySeed): string {
   let size;
   let gp = "";

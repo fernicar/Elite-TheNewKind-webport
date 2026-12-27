@@ -1,6 +1,8 @@
-import { UniverseObject, ShipType, FlightState, Matrix3, FLG_DEAD, Vector3, Screen, PlanetData } from '../types';
+import { UniverseObject, ShipType, FlightState, Matrix3, FLG_DEAD, Vector3, Screen, PlanetData, GalaxySeed } from '../types';
 import { tidy_matrix, create_init_matrix, clone_matrix, unit_vector } from './vector';
 import { SHIP_DATA } from '../data/shipData';
+import { calc_distance, waggle_galaxy } from './planet';
+import { rand255 } from './random';
 
 // Exact Coriolis / Dodec spin rate in Elite (1/19 rad per tick => roll = 256/19 ≈ 13.474)
 export const STATION_MATCH_ROLL = 256 / 19;
@@ -14,6 +16,7 @@ export const FORGIVING_LANDING_MAX_SPEED = 16;
 export const FORGIVING_LANDING_SLOT_DOT_MAX = -0.5;
 export const DOCKING_PERMISSION_RANGE = 18000;
 export const STATION_PROXIMITY_RANGE = 24000;
+export const WITCHSPACE_MISJUMP_THRESHOLD = 253; // rand255() > 253 (~0.78%) triggers random misjump
 
 export function create_universe_object(
   type: ShipType,
@@ -306,6 +309,52 @@ export function spawn_hyperspace_universe(planetSeed: any): UniverseObject[] {
   universe.push(create_universe_object(ShipType.SUN, sunX, py, sunZ, rotmat));
 
   return universe;
+}
+
+export function corrupt_witchspace_planet(planet: GalaxySeed): GalaxySeed {
+  return { ...planet, b: planet.b ^ 31 };
+}
+
+export function should_trigger_witchspace(
+  climb: number,
+  maxClimb: number,
+  rollFn: () => number = rand255
+): { misjumped: boolean; reason: 'PITCH_UP' | 'RANDOM' | null } {
+  if (climb >= maxClimb) {
+    return { misjumped: true, reason: 'PITCH_UP' };
+  }
+  if (rollFn() > WITCHSPACE_MISJUMP_THRESHOLD) {
+    return { misjumped: true, reason: 'RANDOM' };
+  }
+  return { misjumped: false, reason: null };
+}
+
+/**
+ * Guarantees a misjump into Witchspace never strands the player at 0.0 LY with no
+ * reachable star system (fixing classic Elite's pre-misjump fuel deduction softlock).
+ */
+export function compute_witchspace_safe_fuel(
+  remainingFuel: number,
+  corruptedPlanet: GalaxySeed,
+  galaxySeed: GalaxySeed,
+  maxFuel: number = 70
+): number {
+  let cursor: GalaxySeed = { ...galaxySeed };
+  let minReachableDist = Infinity;
+
+  for (let i = 0; i < 256; i++) {
+    const dist = calc_distance(corruptedPlanet, cursor);
+    if (dist > 0 && dist < minReachableDist) {
+      minReachableDist = dist;
+    }
+    waggle_galaxy(cursor);
+    waggle_galaxy(cursor);
+    waggle_galaxy(cursor);
+    waggle_galaxy(cursor);
+  }
+
+  const safeFloor = Number.isFinite(minReachableDist) ? Math.min(maxFuel, minReachableDist) : 0;
+  return Math.max(0, Math.min(maxFuel, Math.max(remainingFuel, safeFloor)));
 }
 
 export interface JumpWarpStatus {

@@ -12,6 +12,10 @@ Generated from programmatic source comparison (`npm run parity` / `npm run test:
 | `swat.c:tactics` (Station Launches & Planet Arrival) | 1. Original `swat.c:658-674` had a C brace bug where friendly stations spawned Vipers up to 4 instead of calling `launch_shuttle()`.<br>2. Original `tactics` had no planet-arrival completion for `FLG_FLY_TO_PLANET`, causing shuttles/transporters/escape pods to fly straight through or crash into the planet surface indefinitely. | Friendly stations call `launch_shuttle()` cleanly; `tactics()` sets `FLG_REMOVE` (without `FLG_DEAD`, so zero bounty is granted) once ships on `FLG_FLY_TO_PLANET` reach `PLANET_LANDING_RADIUS (25500)`. |
 | `space.c:update_cabin_temp` & Fuel Scoops | Original C passively refilled 1 unit of fuel near stars when `cabin_temp >= 224` with minimal guidance, and physical scooping only triggered on hull contact. | Implemented passive solar fuel skimming at `cabinTemp >= 224` AND an educational `[SCOP]` button in Landing mode guiding players step-by-step (Device -> Star/Lock -> Cargo/Fuel capacity -> Distance -> Belly Alignment). |
 | `swat.c:make_angry` | Laser/missile hits previously set only `FLG_ANGRY` without applying evasive thrust/pitch (`rotx = 4; acceleration = 2`) or checking `FLG_INACTIVE`. | Ported `make_angry()` faithfully in `web/utils/swat.ts` and wired `legalStatus >= 64` police Viper aggro in `tactics()`. |
+| `trade.c:carrying_contraband` + `swat.c:check_for_cops` | Original 6502/C Elite used bitwise `|=` (`legal_status \|= contraband`, `offense \|= legal_status`), causing bit-overlap dead zones, and `swat.c:1124` used `flags = FLG_ANGRY` which clobbered `FLG_BOLD \| FLG_POLICE` on deep-space Vipers. | Implemented saturated `0..255` addition in `apply_contraband_penalty()` & `check_for_cops()`, preserved `FLG_BOLD \| FLG_POLICE \| FLG_ANGRY` on spawned Vipers, added red/blue police strobes, and wired `+64` legal penalty (`0 Cr` bounty) on Viper kills. |
+| `swat.c:check_for_others` + `create_lone_hunter` | Original `swat.c:1173` spawned all 1–4 pack pirates at identical `(x, y, z)` coordinates causing immediate mid-air collisions, clobbered `INITIAL_FLAGS` via `flags = FLG_ANGRY`, and left `in_battle` permanently locked after the first fight until pressing `J` or docking. | Added `PIRATE_PACK_SPREAD (320)` staggered formation offsets, preserved `INITIAL_FLAGS` via `\|= FLG_ANGRY`, replaced sticky `in_battle` with live `has_active_hostiles()`, and ported `check_for_asteroids()` + Orarra Constrictor ambush. |
+| `space.c:enter_witchspace` + `swat.c:create_thargoid` | Original `enter_witchspace` deducted hyperspace fuel before a random misjump (potentially stranding players at `0.0 LY` with no Sun), and `swat.c:1032` overwrote `INITIAL_FLAGS[THARGOID]` (`FLG_BOLD`) with `flags = FLG_ANGRY \| FLG_HAS_ECM`. | Ported full pitch-up (`climb >= 8`) & random (`> 253`) Witchspace misjumps with `b ^ 31` sector shift, 1–4 Thargoids (`240 HP`, `6` drones, `18` laser, `50.0 Cr`), NPC `FLG_HAS_ECM` jamming, Alien Items (`16`) scooping from disarmed Thargons, cockpit locks (`F8`/`J`/`ESCP`/Compass), pause warning modal, and an emergency fuel floor reaching the nearest star. |
+| `missions.c` + `swat.c:explode_object` & `check_target` | Original `mission_planet_desc` overrode F7 planet text only while docked, `thargoid_mission_debrief` shared the generic `ENERGY_UNIT` flag (`energy_unit = 2` had no downgrade guard in Equip Ship), and C incremented score identically for every object including cargo canisters. | Ported Mission 1 rumors with no-spoiler unlock tracking + `[NAVAL INTEL]` shortcut in F5/F6, `MissionShipPreview` on Mission 1 brief, Constrictor `mission = 2` advancement + Military Laser shields (`0` dmg non-Military + warning, `1/4` dmg Military), `NAVAL_ENERGY_UNIT` (`+3`/8t regen + Equip downgrade lock), 9-tier `COMBAT_RATINGS` + 256-pt `"RIGHT ON COMMANDER!"` alerts, and configurable F11 kill points (`Combat` `+1`, `Debris` `0`, optional 3D `+N` popup). |
 
 ---
 
@@ -25,10 +29,7 @@ These mechanics were left partial, stubbed, or commented out even in `newkind-ma
 2. **Cloaking Device & Cougar Encounter (`swat.c:create_cougar`)**
    - Original `swat.c:1079` left Cougar cloaking activation partially commented out (`FLG_CLOAKED`), and `SHIP_DATA` has no functional Cloaking Device pickup/use flow.
    - *Next step:* Implement `create_cougar()` rare intercept, flicker/stealthed scanner & wireframe rendering for `FLG_CLOAKED`, and lootable Cloaking Device equipment toggle.
-3. **Contraband Scans & Customs Penalties (`trade.c:carrying_contraband`)**
-   - Original C checks `carrying_contraband()` (`SLAVES`, `NARCOTICS`, `FIREARMS`) on launch to bump `legalStatus`, without customs warnings or confiscations.
-   - *Next step:* Wire `carrying_contraband()` into `launch()` + add `check_for_cops()` Viper interception patrols scaled by `legalStatus` and system government type.
-4. **Planetary Surface / Atmosphere Interaction (`space.c:update_altitude`)**
+3. **Planetary Surface / Atmosphere Interaction (`space.c:update_altitude`)**
    - Original C treats planet proximity strictly as a binary crash at `altitude == 0`.
    - *Next step:* Replace instant fatal impact in Landing mode or equip atmospheric shielding / orbital skim alerts (`ALTITUDE LOW`) cleanly before `0`.
 
@@ -38,14 +39,6 @@ These mechanics were left partial, stubbed, or commented out even in `newkind-ma
 
 Run `npm run parity` for live counts and file/symbol verification. Key open items:
 
-- **Encounters & AI (`swat.c`)**:
-  - `check_for_cops`: Spawn hostile Vipers when launching or cruising as Offender/Fugitive (`legalStatus > 0`), scaled by system government danger.
-  - `check_for_others` / `create_lone_hunter` / `check_for_asteroids`: System-government-weighted pirate packs, lone bounty hunters, and ambient asteroid/hermit fields.
-  - `create_thargoid` & Thargoid swarms (`enter_witchspace`): Random/forced Witchspace misjump event with 1–4 Thargoids launching Tharglets (`FLG_HAS_ECM` NPC missile defense too).
-- **Missions & Rank (`missions.c`, `swat.c:explode_object`)**:
-  - `mission_planet_desc`: Dynamic mission rumor text overrides on `PlanetDataView` during the Constrictor & Thargoid missions.
-  - Advance `commander.mission = 2` upon destroying the Constrictor, and display `"RIGHT ON COMMANDER!"` rank milestone messages every 256 kill points.
 - **Travel & Polish (`space.c`, `alg_main.c`)**:
-  - Halve `legalStatus` on normal hyperspace jumps (`legalStatus >>= 1`) and clear `legalStatus = 0` on Galactic Hyperspace (`enter_next_galaxy`).
   - Commander rename flow (`set_commander_name`) and animated escape-pod / insurance cutscene (`run_escape_sequence`).
   - Optional authentic 15-tick hyperspace countdown mode (`countdown_hyperspace`) vs instant jump.
