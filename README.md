@@ -9,7 +9,6 @@ The goal is to preserve the exact logic, procedural generation algorithms, and g
 Source code forked from fesh0r [newkind](https://github.com/fesh0r/newkind) as guidance for the port.
 
 ### 1.2 Demo Video
-https://github.com/user-attachments/assets/36108153-a523-49c6-b69a-9a0428456ce9
 https://youtu.be/LrxMP_2PgP0
 
 ### 1.3 Playable link
