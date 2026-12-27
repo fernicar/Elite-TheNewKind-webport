@@ -140,6 +140,7 @@ interface GameContextType extends GameState {
   cheatClearHostiles: () => void;
   cheatGalacticJump: () => void;
   cheatSetEliteRank: () => void;
+  showTimedMessage: (msg: string, durationMs?: number) => void;
 
   launch: () => void;
   hyperspace: () => void;
@@ -2476,6 +2477,7 @@ export const GameProvider = ({ children }: { children: ReactNode }) => {
         cheatClearHostiles,
         cheatGalacticJump,
         cheatSetEliteRank,
+        showTimedMessage,
         launch,
         hyperspace,
         galacticHyperspace,

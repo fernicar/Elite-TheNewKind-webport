@@ -159,7 +159,7 @@ export class WebGL2Renderer {
       depth: true,
       stencil: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: false,
+      preserveDrawingBuffer: true,
     });
     if (!gl) {
       throw new Error('WebGL2 is not supported by this browser.');

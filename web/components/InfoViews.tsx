@@ -945,8 +945,9 @@ const DASHBOARD_DOC_SECTIONS: { title: string; items: DashboardDocItem[] }[] = [
       { code: 'FONT', name: 'RETRO FONTS', badgeColor: 'text-green-400', desc: 'Switch between bundled offline Tech Mono (Share Tech Mono) and System monospace across UI and dashboard labels.' },
       { code: 'SCANLINES', name: 'CRT OVERLAY', badgeColor: 'text-cyan-400', desc: 'OFF, SOFT, CRT, or double-height CRT 2X scanlines using balanced overlay light/dark bands to preserve brightness.' },
       { code: 'SFX VOL', name: 'SOUND EFFECTS', badgeColor: 'text-yellow-400', desc: 'Independent 0-100 volume slider for lasers, explosions, ECM, and UI beeps alongside BGM VOL.' },
-      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, blue slots give quick access to SAVE, LOAD, SHARE, IMP, SET, KEYS, DOCS, 3D viewer, GitHub source, and QUIT.' },
-      { code: 'SHARE/IMP', name: '.JSON BACKUP', badgeColor: 'text-cyan-400', desc: 'Menu rows 1-2 share/export or import .json bundles containing your commander save, settings, and control bindings.' },
+      { code: 'DOCKED', name: 'QUICK ACTIONS', badgeColor: 'text-blue-400', desc: 'While docked, the 10 blue slots are ordered: SAVE, LOAD, REC/STOP, empty, GitHub, SETT, KEYS, DOCS, 3D viewer, and QUIT.' },
+      { code: 'SAVE/LOAD', name: 'JSON GESTURES', badgeColor: 'text-cyan-400', desc: 'Tap SAVE or LOAD for browser save slots. Drag SAVE up (SHRE) to export/share a .json bundle; drag LOAD down (IMPT) to import a .json file.' },
+      { code: 'REC/STOP', name: 'WEBM RECORDER', badgeColor: 'text-red-400', desc: 'Tap REC to capture gameplay + audio to .webm (drag up for FPS/resolution/source settings). Tap STOP (or use the menu) to finish; video downloads once the ready warning appears.' },
     ],
   },
 ];

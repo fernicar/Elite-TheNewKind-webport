@@ -23,6 +23,12 @@ import { SHIP_DATA } from './data/shipData';
 import { matchesBinding, ControlAction } from './utils/controls';
 import { FONT_STYLE_STACKS } from './utils/storage';
 import { calc_distance } from './utils/planet';
+import {
+  WebmRecorderSession,
+  WebmRecorderSettings,
+  loadWebmSettings,
+  saveWebmSettings,
+} from './utils/webmRecorder';
 
 const GITHUB_REPO_URL = 'https://github.com/fernicar/Elite-TheNewKind-webport';
 
@@ -800,12 +806,18 @@ const MainViewport = () => {
 
   return (
     <div className="relative w-full h-full bg-black overflow-hidden flex flex-col">
-      <div className={`relative w-full ${showDashboard ? 'h-[72%]' : 'h-full'} overflow-hidden`}>
+      <div
+        data-capture-screen="true"
+        className={`relative w-full ${showDashboard ? 'h-[72%]' : 'h-full'} overflow-hidden`}
+      >
           {content}
       </div>
       
       {showDashboard && (
-        <div className="relative w-full h-[28%] bg-[#220000] border-t border-gray-800 z-10">
+        <div
+          data-capture-dashboard="true"
+          className="relative w-full h-[28%] bg-[#220000] border-t border-gray-800 z-10"
+        >
             <Dashboard />
         </div>
       )}
@@ -1621,6 +1633,238 @@ const SpeedGestureButton = ({
   );
 };
 
+const SaveLoadGestureButton = ({
+  baseLabel,
+  altLabel,
+  gestureDir,
+  ariaLabel,
+  title,
+  onTap,
+  onGesture,
+}: {
+  baseLabel: string;
+  altLabel: string;
+  gestureDir: 'UP' | 'DOWN';
+  ariaLabel: string;
+  title: string;
+  onTap: () => void;
+  onGesture: () => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [gestureActive, setGestureActive] = useState(false);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startYRef = React.useRef(0);
+  const gestureTriggeredRef = React.useRef(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startYRef.current = e.clientY;
+    gestureTriggeredRef.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+    setGestureActive(false);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const dy = gestureDir === 'UP'
+      ? startYRef.current - e.clientY
+      : e.clientY - startYRef.current;
+    const engaged = dy >= 14;
+    if (engaged !== gestureTriggeredRef.current) {
+      gestureTriggeredRef.current = engaged;
+      setGestureActive(engaged);
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>, allowExecute: boolean) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const didGesture = gestureTriggeredRef.current;
+    pointerIdRef.current = null;
+    gestureTriggeredRef.current = false;
+    setPressed(false);
+    setGestureActive(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    if (!allowExecute) return;
+    // Call synchronously inside pointerUp so <input type="file">.click() retains trusted activation
+    if (didGesture) {
+      onGesture();
+    } else {
+      onTap();
+    }
+  };
+
+  const svgColor: FunctionButtonColor = gestureActive ? 'cyan' : 'blue';
+  const isActive = pressed || gestureActive;
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, isActive) : undefined;
+
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      title={title}
+      style={{ touchAction: 'none', ...classicStyle }}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden cursor-pointer select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
+          : `${isActive ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+      onLostPointerCapture={(e) => finish(e, false)}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={isActive} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {gestureActive ? altLabel : baseLabel}
+      </span>
+    </button>
+  );
+};
+
+const RecGestureButton = ({
+  status,
+  onStart,
+  onStop,
+  onOpenSettings,
+}: {
+  status: 'IDLE' | 'RECORDING' | 'FINALIZING';
+  onStart: () => void;
+  onStop: () => void;
+  onOpenSettings: () => void;
+}) => {
+  const { settings } = useGame();
+  const useSvgKeys = settings.svgDashboard;
+  const [pressed, setPressed] = useState(false);
+  const [settingsMode, setSettingsMode] = useState(false);
+  const pointerIdRef = React.useRef<number | null>(null);
+  const startYRef = React.useRef(0);
+  const settingsTriggeredRef = React.useRef(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    if (status === 'FINALIZING' || pointerIdRef.current !== null) return;
+    pointerIdRef.current = e.pointerId;
+    startYRef.current = e.clientY;
+    settingsTriggeredRef.current = false;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    setPressed(true);
+    setSettingsMode(false);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerIdRef.current !== e.pointerId || status !== 'IDLE') return;
+    const engaged = startYRef.current - e.clientY >= 14;
+    if (engaged !== settingsTriggeredRef.current) {
+      settingsTriggeredRef.current = engaged;
+      setSettingsMode(engaged);
+    }
+  };
+
+  const finish = (e: React.PointerEvent<HTMLButtonElement>, allowExecute: boolean) => {
+    if (pointerIdRef.current !== e.pointerId) return;
+    const openSettings = settingsTriggeredRef.current;
+    pointerIdRef.current = null;
+    settingsTriggeredRef.current = false;
+    setPressed(false);
+    setSettingsMode(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    if (!allowExecute || status === 'FINALIZING') return;
+    if (status === 'RECORDING') {
+      onStop();
+    } else if (openSettings) {
+      onOpenSettings();
+    } else {
+      onStart();
+    }
+  };
+
+  const label =
+    status === 'FINALIZING'
+      ? 'WAIT'
+      : status === 'RECORDING'
+      ? 'STOP'
+      : settingsMode
+      ? 'RSET'
+      : 'REC';
+
+  const svgColor: FunctionButtonColor =
+    status === 'FINALIZING'
+      ? 'amber'
+      : status === 'RECORDING'
+      ? 'red'
+      : settingsMode
+      ? 'cyan'
+      : 'blue';
+
+  const isActive = pressed || settingsMode || status === 'RECORDING';
+  const palette = KEYCAP_PALETTES[svgColor];
+  const classicStyle = !useSvgKeys ? getClassicKeyStyle(svgColor, isActive) : undefined;
+
+  return (
+    <button
+      type="button"
+      disabled={status === 'FINALIZING'}
+      aria-label={
+        status === 'RECORDING'
+          ? 'Stop WebM recording and download video'
+          : 'Record WebM video (drag up for recorder settings)'
+      }
+      title={
+        status === 'RECORDING'
+          ? 'Tap: stop recording and download WebM video'
+          : 'Tap: start WebM recording. Drag up: recorder settings'
+      }
+      style={{ touchAction: 'none', ...classicStyle }}
+      className={`relative w-full h-full min-h-0 min-w-0 flex items-center justify-center font-mono text-[22px] font-bold leading-none whitespace-normal text-center overflow-hidden ${
+        status === 'FINALIZING' ? 'cursor-default' : 'cursor-pointer'
+      } select-none ${
+        useSvgKeys
+          ? `bg-transparent border-0 ${isActive ? palette.textActive : palette.text}`
+          : `${isActive ? palette.textActive : palette.text}`
+      }`}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finish(e, true)}
+      onPointerCancel={(e) => finish(e, false)}
+      onLostPointerCapture={(e) => finish(e, false)}
+    >
+      {useSvgKeys && <KeycapSvg color={svgColor} active={isActive} />}
+      <span
+        className={`relative z-10 px-0.5 ${
+          useSvgKeys
+            ? (isActive ? 'translate-y-[2px]' : '-translate-y-[2px]')
+            : (isActive ? 'translate-y-[1px]' : '-translate-y-[1px]')
+        }`}
+      >
+        {label}
+      </span>
+    </button>
+  );
+};
+
 const CONTINUOUS_ACTIONS: ControlAction[] = [
   'pitchUp',
   'pitchDown',
@@ -1639,6 +1883,7 @@ const GameInterface = () => {
   const { 
       setScreen, currentScreen, view, commander, dockedPlanet, hyperspacePlanet, condition, canDriveJump, stationNearby,
       flightMode, flightStateRef, universe, targetIndex, missileArmed, dockingPermission, invincible,
+      message, showTimedMessage,
       launch, hyperspace, galacticHyperspace, jumpWarp, acceptMission,
       loadGame, saveGame, exportSaveJson, importSaveJson, resetGame,
       cheatAddCredits, cheatMaxFuel, cheatSpawnThargoid, cheatToggleInvincible,
@@ -2063,8 +2308,87 @@ const GameInterface = () => {
 
   const [showMenu, setShowMenu] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
+  const [showRecorderSettings, setShowRecorderSettings] = useState(false);
+  const [recorderSettings, setRecorderSettings] = useState<WebmRecorderSettings>(() => loadWebmSettings());
+  const [recordingStatus, setRecordingStatus] = useState<'IDLE' | 'RECORDING' | 'FINALIZING'>('IDLE');
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const triggerImportPicker = () => importFileInputRef.current?.click();
+
+  const hudMessageRef = React.useRef(message);
+  hudMessageRef.current = message;
+  const recorderSessionRef = React.useRef<WebmRecorderSession | null>(null);
+  if (!recorderSessionRef.current) {
+    recorderSessionRef.current = new WebmRecorderSession();
+  }
+
+  useEffect(() => {
+    return () => {
+      recorderSessionRef.current?.dispose();
+    };
+  }, []);
+
+  const updateRecorderSettings = React.useCallback((patch: Partial<WebmRecorderSettings>) => {
+    setRecorderSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveWebmSettings(next);
+      return next;
+    });
+  }, []);
+
+  const getRecorderCallbacks = React.useCallback(() => ({
+    getHudMessage: () => hudMessageRef.current,
+    onStateChange: (nextState: 'IDLE' | 'RECORDING' | 'FINALIZING') => {
+      setRecordingStatus(nextState);
+    },
+    onWarning: (msg: string, isError?: boolean) => {
+      showTimedMessage(msg, isError ? 2600 : 2200);
+      soundManager.play(isError ? Snd.BEEP : Snd.BOOP);
+    },
+  }), [showTimedMessage]);
+
+  const handleStartRecording = React.useCallback(() => {
+    void recorderSessionRef.current?.start(recorderSettings, getRecorderCallbacks());
+  }, [recorderSettings, getRecorderCallbacks]);
+
+  const handleStopRecording = React.useCallback(() => {
+    recorderSessionRef.current?.stop(getRecorderCallbacks());
+  }, [getRecorderCallbacks]);
+
+  const renderSaveButton = (key: string) => (
+    <SaveLoadGestureButton
+      key={key}
+      baseLabel="SAVE"
+      altLabel="SHRE"
+      gestureDir="UP"
+      ariaLabel="Save Game (drag up to Share JSON)"
+      title="Tap: save game. Drag up: share / export .json"
+      onTap={saveGame}
+      onGesture={() => { void exportSaveJson(); }}
+    />
+  );
+
+  const renderLoadButton = (key: string) => (
+    <SaveLoadGestureButton
+      key={key}
+      baseLabel="LOAD"
+      altLabel="IMPT"
+      gestureDir="DOWN"
+      ariaLabel="Load Game (drag down to Import JSON)"
+      title="Tap: load game. Drag down: import .json file"
+      onTap={loadGame}
+      onGesture={triggerImportPicker}
+    />
+  );
+
+  const renderRecButton = (key: string) => (
+    <RecGestureButton
+      key={key}
+      status={recordingStatus}
+      onStart={handleStartRecording}
+      onStop={handleStopRecording}
+      onOpenSettings={() => setShowRecorderSettings(true)}
+    />
+  );
 
   const isLandingMode = !isDocked && flightMode === 'LANDING';
 
@@ -2072,13 +2396,14 @@ const GameInterface = () => {
   const hasECM = commander.equipment.includes(Equipment.ECM);
 
   // Landscape Left outer column (5 persistent blue slots)
+  // Docked 1-5: Save, Load, [REC]/[STOP], empty, GitHub
   const leftBlueButtons = isDocked
     ? [
-        renderBlueTap('lb-d-save', 'SAVE', saveGame, 'blue'),
-        renderBlueTap('lb-d-load', 'LOAD', loadGame, 'blue'),
-        renderBlueTap('lb-d-share', 'SHARE', () => { void exportSaveJson(); }, 'cyan'),
-        renderBlueTap('lb-d-imp', 'IMP', triggerImportPicker, 'cyan'),
-        renderBlueTap('lb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue'),
+        renderSaveButton('lb-d-save'),
+        renderLoadButton('lb-d-load'),
+        renderRecButton('lb-d-rec'),
+        <FunctionButton key="lb-d-empty" label="" color="blueDim" disabled />,
+        renderBlueTap('lb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source'),
       ]
     : [
         renderRollGestureButton('lb-rlt', 'rollLeft'),
@@ -2089,12 +2414,13 @@ const GameInterface = () => {
       ];
 
   // Landscape Right outer column (5 persistent blue slots)
+  // Docked 6-10: [SETT], [KEYS], [DOCS], [3D], [QUIT]
   const rightBlueButtons = isDocked
     ? [
+        renderBlueTap('rb-d-sett', 'SETT', () => setScreen(Screen.OPTIONS), 'blue'),
         renderBlueTap('rb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue'),
         renderBlueTap('rb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue'),
         renderBlueTap('rb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue'),
-        renderBlueTap('rb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source'),
         renderBlueTap('rb-d-quit', 'QUIT', resetGame, 'red'),
       ]
     : [
@@ -2144,22 +2470,22 @@ const GameInterface = () => {
   // Portrait Bottom Panel (2x5 = 10 persistent blue slots):
   // Flight Row 1: Roll Left | Roll Right | SPD+ | UNM/HYPR | ECM (or SCOP)
   // Flight Row 2: Strafe Left | Strafe Right | SPD- | LOCK (or TRCK) | FIRE (or PERM/DOCK/ESCP in LANDING)
-  // Docked Row 1: SAVE | LOAD | SHARE | IMP | SET
-  // Docked Row 2: KEYS | DOCS | 3D | GitHub | QUIT
+  // Docked Row 1: SAVE (up=SHRE) | LOAD (down=IMPT) | REC/STOP (up=RSET) | empty | GIT
+  // Docked Row 2: SETT | KEYS | DOCS | 3D | QUIT
   const portraitSpacecraftControls = (
       <div className="grid grid-cols-5 grid-rows-2 gap-[1px] w-full h-full min-h-0 min-w-0">
           {isDocked ? (
               <>
-                  {renderBlueTap('pb-d-save', 'SAVE', saveGame, 'blue')}
-                  {renderBlueTap('pb-d-load', 'LOAD', loadGame, 'blue')}
-                  {renderBlueTap('pb-d-share', 'SHARE', () => { void exportSaveJson(); }, 'cyan')}
-                  {renderBlueTap('pb-d-imp', 'IMP', triggerImportPicker, 'cyan')}
-                  {renderBlueTap('pb-d-set', 'SET', () => setScreen(Screen.OPTIONS), 'blue')}
+                  {renderSaveButton('pb-d-save')}
+                  {renderLoadButton('pb-d-load')}
+                  {renderRecButton('pb-d-rec')}
+                  <FunctionButton key="pb-d-empty" label="" color="blueDim" disabled />
+                  {renderBlueTap('pb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source')}
 
+                  {renderBlueTap('pb-d-sett', 'SETT', () => setScreen(Screen.OPTIONS), 'blue')}
                   {renderBlueTap('pb-d-keys', 'KEYS', () => setScreen(Screen.REMAP_KEYS), 'blue')}
                   {renderBlueTap('pb-d-docs', 'DOCS', () => setScreen(Screen.DASHBOARD_DOCS), 'blue')}
                   {renderBlueTap('pb-d-3d', '3D', () => setScreen(Screen.MODEL_VIEWER), 'blue')}
-                  {renderBlueTap('pb-d-gh', 'GIT', openGitHub, 'blue', <IconGitHub />, 'GitHub Source')}
                   {renderBlueTap('pb-d-quit', 'QUIT', resetGame, 'red')}
               </>
           ) : (
@@ -2266,6 +2592,36 @@ const GameInterface = () => {
                           <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.DASHBOARD_DOCS); setShowMenu(false); }}>5. DASHBOARD GUIDE</button>
                           <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { setScreen(Screen.MODEL_VIEWER); setShowMenu(false); }}>6. MODEL VIEWER</button>
                           <button className="text-left text-green-500 hover:bg-green-900 hover:text-white uppercase leading-none" onClick={() => { resetGame(); setShowMenu(false); }}>7. QUIT TO MENU</button>
+                          <div className="flex items-center justify-between gap-2 border-t border-green-900/70 mt-[2px] pt-[2px]">
+                              <button
+                                  className={`flex-1 text-left uppercase leading-none px-1 ${
+                                    recordingStatus === 'RECORDING'
+                                      ? 'text-red-400 hover:bg-red-900 hover:text-white font-bold'
+                                      : 'text-cyan-400 hover:bg-cyan-900 hover:text-white'
+                                  }`}
+                                  disabled={recordingStatus === 'FINALIZING'}
+                                  onClick={() => {
+                                    if (recordingStatus === 'RECORDING') {
+                                      handleStopRecording();
+                                    } else {
+                                      handleStartRecording();
+                                    }
+                                    setShowMenu(false);
+                                  }}
+                              >
+                                  {recordingStatus === 'FINALIZING'
+                                    ? '8. FINALIZING...'
+                                    : recordingStatus === 'RECORDING'
+                                    ? '8. STOP REC (WEBM)'
+                                    : '8. REC WEBM VIDEO'}
+                              </button>
+                              <button
+                                  className="text-right text-yellow-400 hover:bg-yellow-900/40 uppercase leading-none px-1 shrink-0"
+                                  onClick={() => { setShowMenu(false); setShowRecorderSettings(true); }}
+                              >
+                                  CFG
+                              </button>
+                          </div>
                           
                           <div className="border-t border-green-700 mt-[2px]">
                               <button 
@@ -2298,6 +2654,140 @@ const GameInterface = () => {
                                       </button>
                                   </div>
                               )}
+                          </div>
+                      </div>
+                  </div>
+              )}
+
+              {/* WebM Recorder Settings Modal (Drag UP from [REC] or CFG in Menu) */}
+              {showRecorderSettings && (
+                  <div className="absolute inset-0 bg-black/85 z-50 flex items-center justify-center font-mono text-[20px] leading-none">
+                      <div className="bg-[#111] border-2 border-cyan-500 px-2 py-2 w-[310px] max-h-[360px] overflow-y-auto flex flex-col gap-2 shadow-[0_0_15px_#06b6d444]">
+                          <div className="flex justify-between items-center border-b border-cyan-700 pb-1">
+                              <span className="text-cyan-300 font-bold uppercase">WEBM RECORDER</span>
+                              <button
+                                  onClick={() => setShowRecorderSettings(false)}
+                                  className="text-red-500 hover:text-red-400 px-1"
+                              >
+                                  X
+                              </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-green-400">
+                              <span>SOURCE</span>
+                              <button
+                                  className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
+                                  onClick={() =>
+                                    updateRecorderSettings({
+                                      source: recorderSettings.source === 'VIEWPORT' ? 'SCREEN' : 'VIEWPORT',
+                                    })
+                                  }
+                              >
+                                  {recorderSettings.source === 'VIEWPORT' ? 'VIEWPORT' : 'SCREEN SHARE'}
+                              </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-green-400">
+                              <span>FRAME RATE</span>
+                              <button
+                                  className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
+                                  onClick={() =>
+                                    updateRecorderSettings({
+                                      fps: recorderSettings.fps === 30 ? 60 : 30,
+                                    })
+                                  }
+                              >
+                                  {recorderSettings.fps} FPS
+                              </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-green-400">
+                              <span>RESOLUTION</span>
+                              <button
+                                  className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
+                                  disabled={recorderSettings.source === 'SCREEN'}
+                                  onClick={() =>
+                                    updateRecorderSettings({
+                                      scale: recorderSettings.scale === 2 ? 1 : 2,
+                                    })
+                                  }
+                              >
+                                  {recorderSettings.source === 'SCREEN'
+                                    ? 'NATIVE'
+                                    : recorderSettings.scale === 2
+                                    ? '750P (2X)'
+                                    : '375P (1X)'}
+                              </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-green-400">
+                              <span>BITRATE</span>
+                              <button
+                                  className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
+                                  onClick={() =>
+                                    updateRecorderSettings({
+                                      bitrateMbps:
+                                        recorderSettings.bitrateMbps === 2.5
+                                          ? 5
+                                          : recorderSettings.bitrateMbps === 5
+                                          ? 8
+                                          : 2.5,
+                                    })
+                                  }
+                              >
+                                  {recorderSettings.bitrateMbps} MBPS
+                              </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-green-400">
+                              <span>AUDIO</span>
+                              <button
+                                  className="border border-cyan-700 bg-cyan-950/60 text-cyan-200 px-2 py-0.5 uppercase hover:bg-cyan-900"
+                                  onClick={() =>
+                                    updateRecorderSettings({
+                                      includeAudio: !recorderSettings.includeAudio,
+                                    })
+                                  }
+                              >
+                                  {recorderSettings.includeAudio ? 'ON' : 'OFF'}
+                              </button>
+                          </div>
+
+                          <p className="text-[14px] text-gray-400 leading-tight normal-case border-t border-cyan-900/60 pt-1">
+                              {recorderSettings.source === 'VIEWPORT'
+                                ? 'Captures 3D space, cockpit dashboard, alerts, and synth audio directly to .webm.'
+                                : 'Uses browser screen capture dialog for full side panels + viewport.'}
+                          </p>
+
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                              <button
+                                  className={`flex-1 py-1 font-bold uppercase border ${
+                                    recordingStatus === 'RECORDING'
+                                      ? 'bg-red-900 border-red-400 text-white'
+                                      : 'bg-cyan-900 border-cyan-400 text-white'
+                                  }`}
+                                  disabled={recordingStatus === 'FINALIZING'}
+                                  onClick={() => {
+                                    setShowRecorderSettings(false);
+                                    if (recordingStatus === 'RECORDING') {
+                                      handleStopRecording();
+                                    } else {
+                                      handleStartRecording();
+                                    }
+                                  }}
+                              >
+                                  {recordingStatus === 'FINALIZING'
+                                    ? 'WAIT...'
+                                    : recordingStatus === 'RECORDING'
+                                    ? 'STOP REC'
+                                    : 'START REC'}
+                              </button>
+                              <button
+                                  className="px-3 py-1 border border-gray-600 text-gray-300 uppercase hover:text-white"
+                                  onClick={() => setShowRecorderSettings(false)}
+                              >
+                                  CLOSE
+                              </button>
                           </div>
                       </div>
                   </div>

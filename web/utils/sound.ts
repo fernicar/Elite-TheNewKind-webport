@@ -31,6 +31,7 @@ class SoundManager {
   private ctx: AudioContext | null = null;
   private bgmGainNode: GainNode | null = null;
   private sfxGainNode: GainNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private enabled: boolean = false;
   private currentMusic: HTMLAudioElement | null = null;
   private synth: any = null;
@@ -62,6 +63,9 @@ class SoundManager {
         this.sfxGainNode = this.ctx.createGain();
         this.sfxGainNode.gain.setValueAtTime(this.volumeToGain(this.sfxVolume), this.ctx.currentTime);
         this.sfxGainNode.connect(this.ctx.destination);
+        if (this.recordDest) {
+          this.sfxGainNode.connect(this.recordDest);
+        }
         this.enabled = true;
         this.ctx.onstatechange = () => {
           if (this.ctx?.state === 'running' && this.pendingMusic && !this.isPlayingMusic) {
@@ -103,6 +107,9 @@ class SoundManager {
             this.bgmGainNode = this.ctx.createGain();
             this.bgmGainNode.gain.setValueAtTime(this.volumeToGain(this.bgmVolume), this.ctx.currentTime);
             this.bgmGainNode.connect(this.ctx.destination);
+            if (this.recordDest) {
+              this.bgmGainNode.connect(this.recordDest);
+            }
           }
 
           this.synth = new WebAudioTinySynth({
@@ -118,6 +125,21 @@ class SoundManager {
           console.warn("Synth init failed", err);
           this.synthReady = false;
       }
+  }
+
+  getRecordingAudioStream(): MediaStream | null {
+      if (!this.ensureAudioContext() || !this.ctx) return null;
+      if (!this.recordDest) {
+          try {
+              this.recordDest = this.ctx.createMediaStreamDestination();
+              this.sfxGainNode?.connect(this.recordDest);
+              this.bgmGainNode?.connect(this.recordDest);
+          } catch (err) {
+              console.warn('Audio recording stream unavailable', err);
+              return null;
+          }
+      }
+      return this.recordDest.stream;
   }
 
   private applyBgmGain() {

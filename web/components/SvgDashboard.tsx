@@ -311,6 +311,7 @@ export const SvgDashboard = () => {
   return (
     <div className="w-full h-full pointer-events-none bg-[#090c12]">
       <svg
+        data-capture-svg="dashboard"
         viewBox="0 0 512 160"
         preserveAspectRatio="none"
         className="w-full h-full block select-none"
